@@ -77,6 +77,48 @@
 }
 
 /* ---------------------------------------------------------------------------
+   Design styles — user-selectable looks layered on top of any theme.
+   'modern' (default, above) | 'classic' (flat, VS Code-like) | 'neon' (glow)
+   ------------------------------------------------------------------------ */
+
+[data-design='classic'] {
+  --radius-control: 3px;
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 5px;
+  --radius-card: 4px;
+  --wb-grad-accent: var(--wb-accent);
+  --wb-grad-accent-soft: var(--wb-accent-soft);
+  --wb-grad-chrome: none;
+  --wb-grad-titlebar: none;
+  --wb-grad-status: none;
+  --wb-badge: var(--wb-badge-flat);
+  --am-glow: none;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 2px 6px rgba(0, 0, 0, 0.28);
+  --shadow-lg: 0 6px 18px rgba(0, 0, 0, 0.35);
+  --am-shadow-sm: var(--shadow-sm);
+  --am-shadow-md: var(--shadow-md);
+  --am-shadow-lg: var(--shadow-lg);
+  --wb-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
+}
+
+[data-design='neon'] {
+  --wb-grad-accent: linear-gradient(135deg, #22d3ee 0%, #8b5cf6 50%, #e879f9 100%);
+  --wb-grad-accent-soft: linear-gradient(135deg, rgba(34, 211, 238, 0.2) 0%, rgba(232, 121, 249, 0.16) 100%);
+  --wb-grad-titlebar: linear-gradient(180deg, rgba(34, 211, 238, 0.12) 0%, rgba(139, 92, 246, 0.05) 60%, rgba(232, 121, 249, 0.06) 100%);
+  --wb-grad-status: linear-gradient(90deg, rgba(34, 211, 238, 0.16) 0%, rgba(232, 121, 249, 0.12) 100%);
+  --am-glow: 0 0 18px rgba(34, 211, 238, 0.45), 0 0 30px rgba(232, 121, 249, 0.25);
+  --shadow-sm: 0 1px 2px rgba(6, 20, 26, 0.4), 0 0 8px rgba(34, 211, 238, 0.12);
+  --shadow-md: 0 6px 18px rgba(6, 20, 26, 0.45), 0 0 16px rgba(139, 92, 246, 0.16);
+  --shadow-lg: 0 16px 44px rgba(6, 20, 26, 0.55), 0 0 24px rgba(139, 92, 246, 0.2);
+  --am-shadow-sm: var(--shadow-sm);
+  --am-shadow-md: var(--shadow-md);
+  --am-shadow-lg: var(--shadow-lg);
+  --wb-shadow: 0 20px 56px rgba(6, 20, 26, 0.6), 0 0 0 1px rgba(34, 211, 238, 0.14), 0 0 32px rgba(139, 92, 246, 0.18);
+}
+
+/* ---------------------------------------------------------------------------
    Theme palettes. Purple Dark is also the pre-paint default on :root.
    ------------------------------------------------------------------------ */
 :root,

@@ -465,7 +465,7 @@ const AIAgent: React.FC<Props> = ({
   const onVibeModeChange = ai.setVibeMode;
 
   const [input, setInput] = useState('');
-  const [showKeyInput, setShowKeyInput] = useState(!aiApiKey && (aiEndpointType === 'openai' || aiEndpointType === 'free'));
+  const [showKeyInput, setShowKeyInput] = useState(!aiApiKey && (aiEndpointType === 'openai' || aiEndpointType === 'anthropic' || aiEndpointType === 'free'));
   const [loading, setLoading] = useState(false);
   const [mcpTools, setMcpTools] = useState<{ name: string; description: string }[]>([]);
 
@@ -604,7 +604,7 @@ await window.electronAPI.memoryUpsertSessionSummary({ sessionId, content, tags, 
 
   const saveEndpointType = (type: EndpointType) => {
     ai.chooseEndpoint(type);
-    setShowKeyInput((type === 'openai' || type === 'free') && !aiApiKey);
+    setShowKeyInput((type === 'openai' || type === 'anthropic' || type === 'free') && !aiApiKey);
   };
 
   const saveFreeProvider = (provider: FreeProvider) => ai.chooseFreeProvider(provider);
@@ -676,7 +676,7 @@ await window.electronAPI.memoryUpsertSessionSummary({ sessionId, content, tags, 
 
   const sendMessage = async () => {
     if (!input.trim()) return;
-    if ((aiEndpointType === 'openai' || aiEndpointType === 'free') && !aiApiKey) { setShowKeyInput(true); return; }
+    if ((aiEndpointType === 'openai' || aiEndpointType === 'anthropic' || aiEndpointType === 'free') && !aiApiKey) { setShowKeyInput(true); return; }
     const userMsg: ChatMessage = { role: 'user', content: input.trim() };
     setMessages(prev => [...prev, userMsg]);
     setTokensIn(prev => prev + countTokens(input.trim()));
@@ -1061,7 +1061,7 @@ IMPORTANT RULES:
     try { await window.electronAPI.memoryUpsertSessionSummary({ sessionId, content, tags, projectPath: rootFolder || undefined }); } catch {}
   };
 
-  const needsKey = aiEndpointType === 'openai' || aiEndpointType === 'free';
+  const needsKey = aiEndpointType === 'openai' || aiEndpointType === 'anthropic' || aiEndpointType === 'free';
   const totalTokens = tokensIn + tokensOut;
 
   const changeIcon = (t: string) => t === 'created' ? '📝' : t === 'edited' ? '✏️' : '▶';
@@ -1206,13 +1206,13 @@ IMPORTANT RULES:
       {/* Endpoint */}
       <div className="ai-endpoint-bar">
         <div className="ai-endpoint-tabs">
-          {(['openai', 'free', 'ollama', 'local_other', 'mcp', 'custom'] as EndpointType[]).map(et => (
+          {(['openai', 'anthropic', 'free', 'ollama', 'local_other', 'mcp', 'custom'] as EndpointType[]).map(et => (
             <button
               key={et}
               className={`ai-endpoint-tab ${aiEndpointType === et ? 'active' : ''}`}
               onClick={() => saveEndpointType(et)}
             >
-              {et === 'openai' ? 'OpenAI' : et === 'free' ? 'Cloud' : et === 'ollama' ? 'Ollama' : et === 'local_other' ? 'Local' : et === 'mcp' ? 'MCP' : 'Custom'}
+              {et === 'openai' ? 'OpenAI' : et === 'anthropic' ? 'Claude' : et === 'free' ? 'Cloud' : et === 'ollama' ? 'Ollama' : et === 'local_other' ? 'Local' : et === 'mcp' ? 'MCP' : 'Custom'}
             </button>
           ))}
         </div>

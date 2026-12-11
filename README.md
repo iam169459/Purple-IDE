@@ -1,8 +1,8 @@
 # Purple IDE
 
-A modern, lightweight IDE and multi-agent coding tool in one desktop app — built with **Electron + React + TypeScript + Vite**, powered by a **Monaco** editor, an integrated terminal, and a built-in **AI agent system** with planner / frontend / backend / database / debugger roles, project memory, and a skills loader.
+A modern, lightweight IDE and multi-agent coding tool in one desktop app — built with **Electron + React + TypeScript + Vite**, powered by a **Monaco** editor, an integrated terminal, and a built-in **AI agent system** with **11 specialized roles**, a **13-provider model router** (cloud, free, and local), a self-updating **`.purple/purple.md` project context** injected into every agent, project memory, and a skills loader.
 
-> **Design:** the "Modern Violet" design system — layered violet-navy surfaces, a violet→fuchsia accent gradient for chrome highlights, generous rounding, and zero `backdrop-filter` blurs for maximum rendering performance.
+> **Design:** the "Modern Violet" design system — layered violet-navy surfaces, a violet→fuchsia accent gradient for chrome highlights, generous rounding, and zero `backdrop-filter` blurs for maximum rendering performance. Pick between three **design styles** (Modern, Classic, Neon) on top of four themes.
 
 ---
 
@@ -14,13 +14,15 @@ A modern, lightweight IDE and multi-agent coding tool in one desktop app — bui
 | **Workbench** | File explorer, global search, source control (Git), quick open (`Ctrl/Cmd+P`), command palette (`Ctrl/Cmd+Shift+P`), dockable bottom panel (Problems / Output / Terminal / Changes) |
 | **Terminal** | Real PTY terminal (xterm + node-pty), multiple terminals, code runner for C/C++/Python/JS/TS/Go/Rust/Ruby/Shell/Java |
 | **AI chat** | Streaming chat with tool use, diff-based edits, approval gates, vibe mode, inline chat |
-| **Agent teams** | Orchestrated sub-agent swarms: planner → frontend / backend / database / debugger, with live status in the sidebar |
-| **Model router** | One interface across OpenAI-compatible endpoints, free cloud providers (Gemini, Groq, OpenRouter), local Ollama, any local server, or a custom/MCP endpoint |
+| **Agent teams** | Orchestrated sub-agent swarms with 11 roles: planner, architect, frontend, backend, database, debugger, tester, reviewer, security, devops, docs — plus 7 ready-made team presets |
+| **Model router** | One interface across 13 providers: Gemini, Groq, OpenRouter, Ollama, OpenAI, Anthropic (Claude), Mistral, DeepSeek, Together, xAI, LM Studio, llama.cpp, vLLM — with automatic failover down the chain |
+| **purple.md context** | A hidden `.purple/purple.md` file is created in every opened project: full structure, detected stack, key files, and a rolling activity log. Every sub-agent reads it before planning or editing, and the IDE refreshes it automatically after every task and file change |
 | **Memory** | Per-project memories with manual add/remove and auto-capture, injected into every session |
 | **Skills** | Drop `.md` skill files into a folder and they become available to the agent |
 | **MCP server** | Optional Express MCP sidecar (`/health`, `/mcp/context`, `/mcp/query`) to feed external context into the IDE |
 | **Updates** | Tag-driven releases with policy-based normal and silent critical updates on macOS, Windows and Linux |
 | **Themes** | Purple Dark, Dark Modern, Light Modern, High Contrast — all driven by a single token file |
+| **Design styles** | Modern (gradients + depth), Classic (flat, squared, minimal), Neon (cyan→fuchsia glow) — switchable in Settings without restarting |
 
 ---
 
@@ -41,7 +43,7 @@ Builds are unsigned: macOS may require right-click → **Open** on first launch,
 ## Getting started
 
 1. **Open a folder** from the welcome screen or `File → Open Folder…`.
-2. **Pick a theme** in `Settings → Appearance` (gear icon in the status bar, or the command palette).
+2. **Pick a theme and design style** in `Settings → Appearance` (gear icon in the status bar, or the command palette). Themes recolor; the design style changes the overall look: **Modern** (default), **Classic** (flat and squared), **Neon** (glowy cyan→fuchsia).
 3. **Connect a model** — open the AI panel (sparkle icon in the title bar) and choose an endpoint:
    - **Ollama (local & free):** install [Ollama](https://ollama.com), pull a model (`ollama pull llama3.1`), pick "Ollama".
    - **Free cloud:** no API key needed — pick "Free cloud" (Gemini / Groq / OpenRouter free tiers).
@@ -53,7 +55,8 @@ Builds are unsigned: macOS may require right-click → **Open** on first launch,
 | Endpoint | Needs key | Notes |
 | --- | --- | --- |
 | OpenAI | Yes | Any OpenAI-compatible `/chat/completions` server |
-| Free cloud | No | Rotating free providers via the model router |
+| Anthropic (Claude) | Yes | Claude Messages API (`claude-sonnet-4`, `claude-3-7-sonnet`, `claude-3-5-haiku`…) |
+| Free cloud | No | Rotating free providers via the model router (Gemini, Groq, OpenRouter free tiers) |
 | Ollama | No | Local models, auto-detected from `localhost:11434` |
 | Local server | No | Any local HTTP endpoint (LM Studio, llama.cpp, vLLM…) |
 | Custom | Optional | Full control over URL, headers and model id |
@@ -61,15 +64,43 @@ Builds are unsigned: macOS may require right-click → **Open** on first launch,
 
 ### Agent teams
 
-Teams live in the **Agents** side view. Each preset bundles role-specialized sub-agents that share the same model, tools and project memory:
+Teams live in the **Agents** side view. Each preset bundles role-specialized sub-agents that share the same model, tools and project memory. **11 roles** are available:
 
 - **Planner** — decomposes a goal into concrete tasks
+- **Architect** — designs structure, boundaries and interfaces
 - **Frontend** — UI/components work
 - **Backend** — services, APIs, business logic
 - **Database** — schemas, migrations, queries
 - **Debugger** — reproduces, isolates and fixes failures
+- **Tester** — writes and runs tests
+- **Reviewer** — correctness, style, security review (read-only tools)
+- **Security** — vulnerability audits (read-only tools)
+- **DevOps** — builds, CI, release automation
+- **Docs** — documentation and READMEs
 
-Modes change how the swarm behaves: **vibe** (autonomous), **plan**, **ask**, **edit**, **review**, **debug**. The orchestrator routes each task to the right role, streams per-agent thoughts into the chat, and every file-changing tool call passes an approval gate before it touches disk.
+**7 team presets** ship out of the box:
+
+| Preset | Agents |
+| --- | --- |
+| Full-Stack Build | architect → frontend → backend → tester → reviewer |
+| Feature Squad | planner → coder → tester |
+| Bug Hunt | debugger → fixer → tester |
+| Docs & Polish | docs writer → reviewer |
+| Security Hardening | security auditor → fixer → tester |
+| Release Crew | devops → docs → reviewer |
+| Greenfield Build | architect → planner → frontend → backend → database → tester |
+
+Modes change how the swarm behaves: **vibe** (autonomous), **plan**, **ask**, **edit**, **review**, **debug**. The orchestrator routes each task to the right role, streams per-agent thoughts into the chat, and every file-changing tool call passes an approval gate before it touches disk. Failed tasks automatically re-route to the debugger role.
+
+### `.purple/purple.md` — self-updating project context
+
+Every project you open gets a hidden `.purple/` directory at its root (treated like `.vscode`/`.claude` — hidden from the explorer and file watcher). Inside, `purple.md` is generated and maintained by the IDE:
+
+- **Project root and detected stack** (Electron, React, Python, Go, Rust, … from manifest files)
+- **Full project tree** (depth-limited, respects ignores) and key file summaries
+- **Rolling activity log** of agent plans, task completions and file changes (last 40 entries)
+
+Every sub-agent — the planner and each task-running role — has this file injected into its prompt before doing anything, so agents always know the project they are standing in. The file is rebuilt automatically (debounced) whenever you open a folder, save a file, or an agent finishes a task, and the activity log carries across rebuilds. Commit it, git-ignore it, or edit it freely — it will be recreated as needed.
 
 ### Skills (module ready)
 
@@ -180,7 +211,7 @@ scripts/                Launchers, icon generator, version manifest
 docs/screenshots/       UI screenshots
 ```
 
-**Design tokens:** `src/renderer/styles/tokens.css` is the only file that defines color. Both stylesheets consume its semantic variables (`--wb-*`); themes are classes (`theme-purple-dark`, …) applied to `<html>`.
+**Design tokens:** `src/renderer/styles/tokens.css` is the only file that defines color. Both stylesheets consume its semantic variables (`--wb-*`); themes are classes (`theme-purple-dark`, …) applied to `<html>`, and design styles are a `data-design` attribute (`modern` | `classic` | `neon`) on the same element — the attribute blocks re-map tokens (radii, gradients, shadows) on top of any theme.
 
 ---
 
@@ -190,7 +221,7 @@ Open via the gear in the status bar, the title bar, or the command palette.
 
 | Category | Options |
 | --- | --- |
-| **Appearance** | Theme (4), UI font size |
+| **Appearance** | Theme (4), Design style (Modern / Classic / Neon), UI font size |
 | **Editor** | Font size, word wrap, minimap |
 | **AI** | Model picker, temperature, tools enabled |
 | **About** | App/Electron/Chrome/Node versions, platform |
@@ -230,7 +261,7 @@ The target repository is configured in `package.json` under `build.publish`, and
 
 ## Screenshots
 
-**Purple Dark**
+**Purple Dark** (Modern design style)
 
 ![Purple Dark](docs/screenshots/after-purple-dark.png)
 

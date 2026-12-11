@@ -6,7 +6,10 @@ import fs from 'fs';
 // Types
 // ---------------------------------------------------------------------------
 
-export type ProviderType = 'gemini' | 'groq' | 'openrouter' | 'ollama';
+export type ProviderType =
+  | 'gemini' | 'groq' | 'openrouter' | 'ollama'
+  | 'openai' | 'anthropic' | 'mistral' | 'deepseek' | 'together' | 'xai'
+  | 'lmstudio' | 'llamacpp' | 'vllm';
 
 export interface ProviderConfig {
   id: string;
@@ -74,6 +77,51 @@ export class ModelRouter {
     {
       id: 'ollama', name: 'Ollama (Local)', baseUrl: 'http://localhost:11434/v1',
       model: 'qwen2.5-coder:7b', type: 'ollama', priority: 4, maxRetries: 1,
+      keyRequired: false, contextWindow: 32_000, enabled: true,
+    },
+    {
+      id: 'openai', name: 'OpenAI', baseUrl: 'https://api.openai.com/v1',
+      model: 'gpt-4o-mini', type: 'openai', priority: 5, maxRetries: 2,
+      keyRequired: true, contextWindow: 128_000, enabled: true,
+    },
+    {
+      id: 'anthropic', name: 'Anthropic Claude', baseUrl: 'https://api.anthropic.com/v1',
+      model: 'claude-sonnet-4-20250514', type: 'anthropic', priority: 6, maxRetries: 2,
+      keyRequired: true, contextWindow: 200_000, enabled: true,
+    },
+    {
+      id: 'mistral', name: 'Mistral AI', baseUrl: 'https://api.mistral.ai/v1',
+      model: 'mistral-large-latest', type: 'mistral', priority: 7, maxRetries: 2,
+      keyRequired: true, contextWindow: 128_000, enabled: true,
+    },
+    {
+      id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1',
+      model: 'deepseek-chat', type: 'deepseek', priority: 8, maxRetries: 2,
+      keyRequired: true, contextWindow: 64_000, enabled: true,
+    },
+    {
+      id: 'together', name: 'Together AI', baseUrl: 'https://api.together.xyz/v1',
+      model: 'meta-llama/Llama-3.3-70B-Instruct-Turbo', type: 'together', priority: 9, maxRetries: 2,
+      keyRequired: true, contextWindow: 128_000, enabled: true,
+    },
+    {
+      id: 'xai', name: 'xAI Grok', baseUrl: 'https://api.x.ai/v1',
+      model: 'grok-3-mini', type: 'xai', priority: 10, maxRetries: 2,
+      keyRequired: true, contextWindow: 131_072, enabled: true,
+    },
+    {
+      id: 'lmstudio', name: 'LM Studio (Local)', baseUrl: 'http://localhost:1234/v1',
+      model: 'local-model', type: 'lmstudio', priority: 11, maxRetries: 1,
+      keyRequired: false, contextWindow: 32_000, enabled: true,
+    },
+    {
+      id: 'llamacpp', name: 'llama.cpp server (Local)', baseUrl: 'http://localhost:8080/v1',
+      model: 'local-model', type: 'llamacpp', priority: 12, maxRetries: 1,
+      keyRequired: false, contextWindow: 32_000, enabled: true,
+    },
+    {
+      id: 'vllm', name: 'vLLM (Local)', baseUrl: 'http://localhost:8000/v1',
+      model: 'local-model', type: 'vllm', priority: 13, maxRetries: 1,
       keyRequired: false, contextWindow: 32_000, enabled: true,
     },
   ];
@@ -184,12 +232,19 @@ export class ModelRouter {
   }
 
   private chatUrl(provider: ProviderConfig): string {
-    return `${provider.baseUrl.replace(/\/+$/, '')}/chat/completions`;
+    const base = provider.baseUrl.replace(/\/+$/, '');
+    if (provider.type === 'anthropic') return `${base}/messages`;
+    return `${base}/chat/completions`;
   }
 
   private headers(provider: ProviderConfig): Record<string, string> {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     const key = this.getKey(provider.id);
+    if (provider.type === 'anthropic') {
+      if (key) headers['x-api-key'] = key;
+      headers['anthropic-version'] = '2023-06-01';
+      return headers;
+    }
     if (key) headers['Authorization'] = `Bearer ${key}`;
     if (provider.type === 'openrouter') {
       headers['HTTP-Referer'] = 'https://purple-ide.app';
@@ -199,6 +254,20 @@ export class ModelRouter {
   }
 
   private buildBody(provider: ProviderConfig, messages: ChatMessage[], options: ChatOptions, stream: boolean) {
+    if (provider.type === 'anthropic') {
+      const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
+      const rest = messages
+        .filter(m => m.role !== 'system')
+        .map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }));
+      return JSON.stringify({
+        model: options.model || provider.model,
+        max_tokens: options.maxTokens ?? 4096,
+        temperature: options.temperature ?? 0.3,
+        stream,
+        ...(system ? { system } : {}),
+        messages: rest.length ? rest : [{ role: 'user', content: 'Hello' }],
+      });
+    }
     return JSON.stringify({
       model: options.model || provider.model,
       messages,
@@ -281,6 +350,20 @@ export class ModelRouter {
       throw err;
     }
     const data = await res.json();
+    if (provider.type === 'anthropic') {
+      const content = Array.isArray(data.content)
+        ? data.content.map((c: any) => c?.text || '').join('')
+        : '';
+      return {
+        content,
+        provider: provider.id,
+        model: data.model || provider.model,
+        usage: data.usage ? {
+          promptTokens: data.usage.input_tokens,
+          completionTokens: data.usage.output_tokens,
+        } : undefined,
+      };
+    }
     return {
       content: data.choices?.[0]?.message?.content ?? '',
       provider: provider.id,
@@ -364,7 +447,9 @@ export class ModelRouter {
           if (payload === '[DONE]') continue;
           try {
             const json = JSON.parse(payload);
-            const delta: string = json.choices?.[0]?.delta?.content ?? '';
+            const delta: string = provider.type === 'anthropic'
+              ? (json.delta?.text ?? json.content_block?.text ?? '')
+              : (json.choices?.[0]?.delta?.content ?? '');
             if (delta) {
               full += delta;
               callbacks.onDelta?.(delta, full);

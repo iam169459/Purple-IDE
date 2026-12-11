@@ -12,6 +12,7 @@ import { executeTool } from './toolExecutor.js';
 import { agentOrchestrator } from './agents/orchestrator.js';
 import { modelRouter } from './agents/modelRouter.js';
 import { memoryManager } from './agents/memoryManager.js';
+import { projectContext } from './projectContext.js';
 import { isRequiredUpdate, type VersionManifest } from './updatePolicy.js';
 import electronUpdater from 'electron-updater';
 const autoUpdater = electronUpdater.autoUpdater;
@@ -369,11 +370,13 @@ function isPathSafe(resolved: string): boolean {
 
 function listEntries(dirPath: string) {
   const entries = fs.readdirSync(dirPath, { withFileTypes: true });
-  return entries.map(e => ({
-    name: e.name,
-    path: path.join(dirPath, e.name),
-    isDirectory: e.isDirectory(),
-  }));
+  return entries
+    .filter(e => !(e.isDirectory() && e.name === '.purple'))
+    .map(e => ({
+      name: e.name,
+      path: path.join(dirPath, e.name),
+      isDirectory: e.isDirectory(),
+    }));
 }
 
 function runShellCommand(command: string, cwd: string, timeoutMs = 30000): Promise<{
@@ -408,6 +411,42 @@ function runShellCommand(command: string, cwd: string, timeoutMs = 30000): Promi
 // OpenAI-compatible chat completion URL resolution
 // ---------------------------------------------------------------------------
 
+function isAnthropicEndpoint(endpoint: string): boolean {
+  return /anthropic/i.test(endpoint);
+}
+
+function resolveAnthropicUrl(endpoint: string): string {
+  const base = (endpoint || '').replace(/\/+$/, '');
+  if (!base) throw new Error('Empty endpoint');
+  if (/\/messages$/.test(base)) return base;
+  if (/\/v\d+$/.test(base)) return base + '/messages';
+  return base + '/v1/messages';
+}
+
+/** Split OpenAI-style messages into an Anthropic Messages API body. */
+function buildAnthropicBody(messages: { role: string; content: string }[], model: string, temperature: number | undefined, maxTokens: number | undefined, stream: boolean) {
+  const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
+  const rest = messages
+    .filter(m => m.role !== 'system')
+    .map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }));
+  return JSON.stringify({
+    model,
+    max_tokens: maxTokens ?? 4096,
+    temperature: temperature ?? 0.3,
+    stream,
+    ...(system ? { system } : {}),
+    messages: rest.length ? rest : [{ role: 'user', content: 'Hello' }],
+  });
+}
+
+function buildAnthropicHeaders(apiKey: string): Record<string, string> {
+  return {
+    'Content-Type': 'application/json',
+    'x-api-key': apiKey,
+    'anthropic-version': '2023-06-01',
+  };
+}
+
 function resolveChatUrl(endpoint: string): string {
   const base = (endpoint || '').replace(/\/+$/, '');
   if (!base) throw new Error('Empty endpoint');
@@ -438,6 +477,23 @@ interface ChatOptions {
 }
 
 async function chatCompletion(opts: ChatOptions, signal: AbortSignal): Promise<{ content: string; usage?: any }> {
+  if (isAnthropicEndpoint(opts.endpoint)) {
+    const res = await fetch(resolveAnthropicUrl(opts.endpoint), {
+      method: 'POST',
+      headers: buildAnthropicHeaders(opts.apiKey),
+      body: buildAnthropicBody(opts.messages, opts.model, opts.temperature, opts.maxTokens, false),
+      signal,
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status}${text ? `: ${text.slice(0, 300)}` : ''}`);
+    }
+    const data = await res.json();
+    const content = Array.isArray(data.content)
+      ? data.content.map((c: any) => c?.text || '').join('')
+      : '';
+    return { content, usage: data.usage };
+  }
   const url = resolveChatUrl(opts.endpoint);
   const res = await fetch(url, {
     method: 'POST',
@@ -683,7 +739,7 @@ function buildMenu() {
 // File watcher
 // ---------------------------------------------------------------------------
 
-const WATCH_IGNORE = /[/\\](node_modules|\.git|dist|build|__pycache__)([/\\]|$)|\.DS_Store|[/\\]\.agent([/\\]|$)/;
+const WATCH_IGNORE = /[/\\](node_modules|\.git|dist|build|__pycache__)([/\\]|$)|\.DS_Store|[/\\]\.(agent|purple)([/\\]|$)/;
 
 function startWatcher(root: string) {
   stopWatcher();
@@ -695,6 +751,7 @@ function startWatcher(root: string) {
       if (!fs.existsSync(full) || fs.statSync(full).isDirectory()) return;
       let content = '';
       try { content = fs.readFileSync(full, 'utf-8'); } catch { return; }
+      projectContext.noteFileChanged(path.relative(root, full));
       send('file-changed', full);
       send('workspace:file-changed', { path: full, content });
     });
@@ -729,6 +786,7 @@ ipcMain.handle('save-file', async (_e, filePath: string, content: string) => {
     fs.writeFileSync(filePath, content, 'utf-8');
     const relativePath = workspaceRoot && filePath.startsWith(workspaceRoot)
       ? path.relative(workspaceRoot, filePath) : filePath;
+    projectContext.noteFileChanged(relativePath);
     send('file-written', { relativePath, resolvedPath: filePath, content });
     return { success: true };
   } catch (error) {
@@ -752,6 +810,7 @@ ipcMain.handle('select-directory', async () => {
   const isNewRoot = selected !== workspaceRoot;
   workspaceRoot = selected;
   memoryManager.setWorkspace(selected);
+  projectContext.setWorkspace(selected);
   if (isNewRoot) startWatcher(selected);
   return { success: true, path: selected };
 });
@@ -780,6 +839,8 @@ ipcMain.handle('save-file-as', async (_e, suggestedPath: string, content: string
   try {
     fs.mkdirSync(path.dirname(result.filePath), { recursive: true });
     fs.writeFileSync(result.filePath, content, 'utf-8');
+    projectContext.noteFileChanged(workspaceRoot && result.filePath.startsWith(workspaceRoot)
+      ? path.relative(workspaceRoot, result.filePath) : result.filePath);
     send('file-written', {
       relativePath: workspaceRoot && result.filePath.startsWith(workspaceRoot)
         ? path.relative(workspaceRoot, result.filePath)
@@ -1046,11 +1107,14 @@ ipcMain.handle('ai-chat-stream', async (_e, messages: { role: string; content: s
   const signal = chatAbort.signal;
   let full = '';
   try {
-    const url = resolveChatUrl(endpoint);
+    const anthropic = isAnthropicEndpoint(endpoint);
+    const url = anthropic ? resolveAnthropicUrl(endpoint) : resolveChatUrl(endpoint);
     const res = await fetch(url, {
       method: 'POST',
-      headers: buildHeaders(endpoint, apiKey),
-      body: JSON.stringify({ model, messages, temperature: temperature ?? 0.3, stream: true }),
+      headers: anthropic ? buildAnthropicHeaders(apiKey) : buildHeaders(endpoint, apiKey),
+      body: anthropic
+        ? buildAnthropicBody(messages, model, temperature, undefined, true)
+        : JSON.stringify({ model, messages, temperature: temperature ?? 0.3, stream: true }),
       signal,
     });
     if (!res.ok) {
@@ -1076,7 +1140,9 @@ ipcMain.handle('ai-chat-stream', async (_e, messages: { role: string; content: s
         if (payload === '[DONE]') continue;
         try {
           const json = JSON.parse(payload);
-          const delta: string = json.choices?.[0]?.delta?.content ?? json.choices?.[0]?.text ?? '';
+          const delta: string = anthropic
+            ? (json.delta?.text ?? json.content_block?.text ?? '')
+            : (json.choices?.[0]?.delta?.content ?? json.choices?.[0]?.text ?? '');
           if (delta) {
             full += delta;
             send('ai-stream-chunk', delta);

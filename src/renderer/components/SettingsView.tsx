@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Codi, IconDashboard, IconFileType, IconSearch, IconSettings } from './codicons';
 
 export type ThemeId = 'purple-dark' | 'dark-modern' | 'light-modern' | 'high-contrast';
+export type DesignStyle = 'modern' | 'classic' | 'neon';
 export type SettingsCategory = 'appearance' | 'editor' | 'ai' | 'about';
 
 export interface WorkbenchSettings {
   theme: ThemeId;
+  design: DesignStyle;
   fontSize: number;
   wordWrap: boolean;
   minimap: boolean;
@@ -45,6 +47,12 @@ const THEMES: { value: ThemeId; label: string; description: string }[] = [
   { value: 'dark-modern', label: 'Dark Modern', description: 'Neutral dark workbench' },
   { value: 'light-modern', label: 'Light Modern', description: 'Light workbench with violet accents' },
   { value: 'high-contrast', label: 'High Contrast', description: 'Black surfaces with high-contrast borders' },
+];
+
+const DESIGNS: { value: DesignStyle; label: string; description: string }[] = [
+  { value: 'modern', label: 'Modern Violet', description: 'Layered surfaces with the signature gradient chrome' },
+  { value: 'classic', label: 'Classic Flat', description: 'Flat, square-cornered, VS Code-like restraint' },
+  { value: 'neon', label: 'Neon Glow', description: 'Cyan-to-fuchsia gradients with luminous accents' },
 ];
 
 const Toggle: React.FC<{ on: boolean; label: string; onClick: () => void }> = ({ on, label, onClick }) => (
@@ -155,6 +163,28 @@ const SettingsView: React.FC<Props> = ({
                 </button>
               ))}
               {visibleThemes.length === 0 && <div className="settings-empty">No themes match “{filter}”.</div>}
+            </div>
+          )}
+
+          {category === 'appearance' && (
+            <div className="wb-settings-section">
+              <h2>Design Style</h2>
+              <p className="wb-settings-desc">Choose how chrome, controls and highlights are styled. Works with every color theme.</p>
+              {DESIGNS.map((design) => (
+                <button
+                  key={design.value}
+                  type="button"
+                  className={`wb-theme-option ${settings.design === design.value ? 'is-selected' : ''}`}
+                  onClick={() => onChange({ design: design.value })}
+                >
+                  <span className={`wb-design-swatch is-${design.value}`} aria-hidden="true" />
+                  <span className="wb-theme-copy">
+                    <span className="wb-theme-name">{design.label}</span>
+                    <span className="wb-theme-description">{design.description}</span>
+                  </span>
+                  {settings.design === design.value && <Codi name="check" size={14} />}
+                </button>
+              ))}
             </div>
           )}
 

@@ -3168,6 +3168,26 @@
   background: linear-gradient(135deg, #000000 0 55%, #ffff00 55% 65%, #000000 65%);
 }
 
+.wb-design-swatch {
+  width: 42px;
+  height: 28px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  border: 1px solid var(--wb-border-strong);
+}
+
+.wb-design-swatch.is-modern {
+  background: linear-gradient(135deg, #0e0a1c 0 55%, #8b5cf6 55% 65%, #d946ef 65%);
+}
+
+.wb-design-swatch.is-classic {
+  background: linear-gradient(135deg, #1e1e1e 0 70%, #8b5cf6 70% 78%, #252526 78%);
+}
+
+.wb-design-swatch.is-neon {
+  background: linear-gradient(135deg, #04121a 0 55%, #22d3ee 45% 60%, #e879f9 75%);
+}
+
 .wb-theme-copy {
   flex: 1;
   min-width: 0;

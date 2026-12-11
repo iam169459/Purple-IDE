@@ -6,6 +6,13 @@ import { FRONTEND_SYSTEM_PROMPT, FRONTEND_TOOLS } from './roles/frontend.js';
 import { BACKEND_SYSTEM_PROMPT, BACKEND_TOOLS } from './roles/backend.js';
 import { DATABASE_SYSTEM_PROMPT, DATABASE_TOOLS } from './roles/database.js';
 import { DEBUGGER_SYSTEM_PROMPT, DEBUGGER_TOOLS } from './roles/debugger.js';
+import { ARCHITECT_SYSTEM_PROMPT, ARCHITECT_TOOLS } from './roles/architect.js';
+import { TESTER_SYSTEM_PROMPT, TESTER_TOOLS } from './roles/tester.js';
+import { REVIEWER_SYSTEM_PROMPT, REVIEWER_TOOLS } from './roles/reviewer.js';
+import { SECURITY_SYSTEM_PROMPT, SECURITY_TOOLS } from './roles/security.js';
+import { DEVOPS_SYSTEM_PROMPT, DEVOPS_TOOLS } from './roles/devops.js';
+import { DOCS_SYSTEM_PROMPT, DOCS_TOOLS } from './roles/docs.js';
+import { projectContext } from '../projectContext.js';
 import { executeTool } from '../toolExecutor.js';
 import type { ToolCall } from '../toolParser.js';
 import { extractToolCalls } from '../toolParser.js';
@@ -18,7 +25,14 @@ import path from 'path';
 // Types
 // ---------------------------------------------------------------------------
 
-export type AgentRole = 'planner' | 'frontend' | 'backend' | 'database' | 'debugger';
+export type AgentRole =
+  | 'planner' | 'architect' | 'frontend' | 'backend' | 'database'
+  | 'debugger' | 'tester' | 'reviewer' | 'security' | 'devops' | 'docs';
+
+const VALID_ROLES: ReadonlySet<string> = new Set<AgentRole>([
+  'planner', 'architect', 'frontend', 'backend', 'database',
+  'debugger', 'tester', 'reviewer', 'security', 'devops', 'docs',
+]);
 export type AgentMode = 'vibe' | 'plan' | 'ask' | 'edit' | 'review' | 'debug';
 export type TaskStatus = 'pending' | 'running' | 'done' | 'failed';
 
@@ -133,7 +147,9 @@ export class AgentOrchestrator {
   async plan(goal: string, workspaceRoot: string): Promise<Task[]> {
     memoryManager.setWorkspace(workspaceRoot);
     this.workspaceRoot = workspaceRoot;
+    projectContext.setWorkspace(workspaceRoot);
     const memoryContext = memoryManager.getContextForPrompt(4000);
+    const purpleContext = projectContext.readForPrompt(4000);
 
     this.emit('agent:task-start', { phase: 'planning' });
     this.thought('Planner', 'Analyzing objective and creating task DAG...');
@@ -142,7 +158,7 @@ export class AgentOrchestrator {
       { role: 'system', content: PLANNER_SYSTEM_PROMPT },
       {
         role: 'user',
-        content: `Goal: ${goal}\n\nWorkspace memory:\n${memoryContext || '(empty workspace — new project)'}\n\nCreate the task DAG JSON.`,
+        content: `Goal: ${goal}\n\nWorkspace memory:\n${memoryContext || '(empty workspace — new project)'}\n\nAuto-generated project context (.purple/purple.md):\n${purpleContext || '(not generated yet)'}\n\nCreate the task DAG JSON.`,
       },
     ];
 
@@ -159,6 +175,7 @@ export class AgentOrchestrator {
     this.tasks = tasks;
     memoryManager.updateTaskQueue(tasks);
     memoryManager.recordArchitectureFromPlan(goal, tasks);
+    projectContext.notePlan(goal, tasks.length);
     this.emit('agent:task-start', { phase: 'planned', tasks });
     return tasks;
   }
@@ -179,12 +196,11 @@ export class AgentOrchestrator {
       }
     }
     if (!Array.isArray(parsed.tasks)) return [];
-    const validRoles = new Set(['planner', 'frontend', 'backend', 'database', 'debugger']);
     return parsed.tasks
       .filter((t: any) => t && typeof t.description === 'string')
       .map((t: any, i: number) => ({
         id: typeof t.id === 'string' && t.id ? t.id : `task-${i + 1}`,
-        role: validRoles.has(t.role) ? t.role : 'backend',
+        role: VALID_ROLES.has(t.role) ? t.role : 'backend',
         description: String(t.description),
         dependencies: Array.isArray(t.dependencies) ? t.dependencies.map(String) : [],
         expectedFiles: Array.isArray(t.expectedFiles) ? t.expectedFiles.map(String) : [],
@@ -297,6 +313,7 @@ export class AgentOrchestrator {
     }
 
     memoryManager.updateTaskQueue(this.tasks);
+    projectContext.noteTask(task.role, task.description, task.status, task.summary);
     this.emit('agent:task-update', { task });
 
     if (task.status === 'failed' && task.role !== 'debugger') {
@@ -307,12 +324,13 @@ export class AgentOrchestrator {
 
   private buildTaskMessages(task: Task, systemPrompt: string, history: ChatMessage[]): ChatMessage[] {
     const memoryContext = memoryManager.getContextForPrompt(4000);
+    const purpleContext = projectContext.readForPrompt(4000);
     const fileContext = this.describeExpectedFiles(task);
     return [
       { role: 'system', content: systemPrompt },
       {
         role: 'user',
-        content: `Task (${task.id}): ${task.description}\nExpected files: ${task.expectedFiles.join(', ') || '(decide based on the task)'}\nMode: ${this.mode}\n\nWorkspace memory:\n${memoryContext || '(none)'}\n\nWorkspace context:\n${fileContext}`,
+        content: `Task (${task.id}): ${task.description}\nExpected files: ${task.expectedFiles.join(', ') || '(decide based on the task)'}\nMode: ${this.mode}\n\nWorkspace memory:\n${memoryContext || '(none)'}\n\nAuto-generated project context (.purple/purple.md):\n${purpleContext || '(none)'}\n\nWorkspace context:\n${fileContext}`,
       },
       ...history,
     ];
@@ -343,6 +361,12 @@ export class AgentOrchestrator {
       case 'backend': return { prompt: BACKEND_SYSTEM_PROMPT, tools: BACKEND_TOOLS };
       case 'database': return { prompt: DATABASE_SYSTEM_PROMPT, tools: DATABASE_TOOLS };
       case 'debugger': return { prompt: DEBUGGER_SYSTEM_PROMPT, tools: DEBUGGER_TOOLS };
+      case 'architect': return { prompt: ARCHITECT_SYSTEM_PROMPT, tools: ARCHITECT_TOOLS };
+      case 'tester': return { prompt: TESTER_SYSTEM_PROMPT, tools: TESTER_TOOLS };
+      case 'reviewer': return { prompt: REVIEWER_SYSTEM_PROMPT, tools: REVIEWER_TOOLS };
+      case 'security': return { prompt: SECURITY_SYSTEM_PROMPT, tools: SECURITY_TOOLS };
+      case 'devops': return { prompt: DEVOPS_SYSTEM_PROMPT, tools: DEVOPS_TOOLS };
+      case 'docs': return { prompt: DOCS_SYSTEM_PROMPT, tools: DOCS_TOOLS };
       default: return { prompt: PLANNER_SYSTEM_PROMPT, tools: PLANNER_TOOLS };
     }
   }
@@ -384,6 +408,8 @@ export class AgentOrchestrator {
       const result = await executeTool(call, root);
 
       if (result.success && (call.tool === 'write_file' || call.tool === 'edit_file' || call.tool === 'apply_patch') && result.path) {
+        projectContext.noteFileChanged(this.workspaceRoot && result.path.startsWith(this.workspaceRoot)
+          ? path.relative(this.workspaceRoot, result.path) : result.path);
         this.emit('agent:file-changed', {
           path: result.path,
           diff: result.diff || [],
