@@ -1,29 +1,32 @@
 # Purple IDE
 
-A modern, lightweight code editor for the desktop — Electron + React + TypeScript + Vite, with a Monaco editor, integrated terminal, AI chat/agents, and Git source control.
+A modern, lightweight IDE and multi-agent coding tool in one desktop app — built with **Electron + React + TypeScript + Vite**, powered by a **Monaco** editor, an integrated terminal, and a built-in **AI agent system** with planner / frontend / backend / database / debugger roles, project memory, and a skills loader.
 
-## Features
+> **Design:** the "Modern Violet" design system — layered violet-navy surfaces, a violet→fuchsia accent gradient for chrome highlights, generous rounding, and zero `backdrop-filter` blurs for maximum rendering performance.
 
-- Monaco-powered editor: syntax highlighting, find/replace, folding, multi-cursor
-- File explorer, global search, quick open (`Cmd/Ctrl+P`), command palette
-- Integrated terminal (xterm + node-pty) and code runner
-- AI chat and multi-agent workflows with configurable providers (including free/local endpoints)
-- Four themes: Purple Dark, Dark Modern, Light Modern, High Contrast
+---
 
-## Development
+## Highlights
 
-```bash
-npm install
-npm run start        # build + launch the desktop app
-npm run build        # build renderer and main process only
-npm run dist         # package installers for the current platform
-```
+| Area | What you get |
+| --- | --- |
+| **Editor** | Monaco editor with syntax highlighting for 40+ languages, multi-cursor, find/replace, folding, bracket colorization, breadcrumbs, minimap, sticky scroll |
+| **Workbench** | File explorer, global search, source control (Git), quick open (`Ctrl/Cmd+P`), command palette (`Ctrl/Cmd+Shift+P`), dockable bottom panel (Problems / Output / Terminal / Changes) |
+| **Terminal** | Real PTY terminal (xterm + node-pty), multiple terminals, code runner for C/C++/Python/JS/TS/Go/Rust/Ruby/Shell/Java |
+| **AI chat** | Streaming chat with tool use, diff-based edits, approval gates, vibe mode, inline chat |
+| **Agent teams** | Orchestrated sub-agent swarms: planner → frontend / backend / database / debugger, with live status in the sidebar |
+| **Model router** | One interface across OpenAI-compatible endpoints, free cloud providers (Gemini, Groq, OpenRouter), local Ollama, any local server, or a custom/MCP endpoint |
+| **Memory** | Per-project memories with manual add/remove and auto-capture, injected into every session |
+| **Skills** | Drop `.md` skill files into a folder and they become available to the agent |
+| **MCP server** | Optional Express MCP sidecar (`/health`, `/mcp/context`, `/mcp/query`) to feed external context into the IDE |
+| **Updates** | Tag-driven releases with policy-based normal and silent critical updates on macOS, Windows and Linux |
+| **Themes** | Purple Dark, Dark Modern, Light Modern, High Contrast — all driven by a single token file |
 
-Requires Node.js 20+.
+---
 
-## Installers
+## Install
 
-Every tagged release is built by GitHub Actions on macOS, Windows and Linux:
+Grab the latest installer from [Releases](https://github.com/iam169459/Purple-IDE/releases/latest):
 
 | Platform | Files |
 | --- | --- |
@@ -31,7 +34,170 @@ Every tagged release is built by GitHub Actions on macOS, Windows and Linux:
 | Windows x64 | NSIS setup `.exe`, portable `.exe` |
 | Linux x64 | `.AppImage`, `.deb` |
 
-Unsigned builds: macOS may require right-click → Open on first launch, and Windows shows a SmartScreen prompt.
+Builds are unsigned: macOS may require right-click → **Open** on first launch, and Windows shows a SmartScreen prompt. Requires **Node.js 20+** to develop.
+
+---
+
+## Getting started
+
+1. **Open a folder** from the welcome screen or `File → Open Folder…`.
+2. **Pick a theme** in `Settings → Appearance` (gear icon in the status bar, or the command palette).
+3. **Connect a model** — open the AI panel (sparkle icon in the title bar) and choose an endpoint:
+   - **Ollama (local & free):** install [Ollama](https://ollama.com), pull a model (`ollama pull llama3.1`), pick "Ollama".
+   - **Free cloud:** no API key needed — pick "Free cloud" (Gemini / Groq / OpenRouter free tiers).
+   - **OpenAI-compatible / custom:** paste the base URL and API key.
+4. **Chat or run agents** — type in the AI input, or open the **Agents** view in the activity bar and pick a team preset.
+
+### AI endpoints
+
+| Endpoint | Needs key | Notes |
+| --- | --- | --- |
+| OpenAI | Yes | Any OpenAI-compatible `/chat/completions` server |
+| Free cloud | No | Rotating free providers via the model router |
+| Ollama | No | Local models, auto-detected from `localhost:11434` |
+| Local server | No | Any local HTTP endpoint (LM Studio, llama.cpp, vLLM…) |
+| Custom | Optional | Full control over URL, headers and model id |
+| MCP server | No | Connects to the bundled MCP sidecar |
+
+### Agent teams
+
+Teams live in the **Agents** side view. Each preset bundles role-specialized sub-agents that share the same model, tools and project memory:
+
+- **Planner** — decomposes a goal into concrete tasks
+- **Frontend** — UI/components work
+- **Backend** — services, APIs, business logic
+- **Database** — schemas, migrations, queries
+- **Debugger** — reproduces, isolates and fixes failures
+
+Modes change how the swarm behaves: **vibe** (autonomous), **plan**, **ask**, **edit**, **review**, **debug**. The orchestrator routes each task to the right role, streams per-agent thoughts into the chat, and every file-changing tool call passes an approval gate before it touches disk.
+
+### Skills (module ready)
+
+`src/renderer/skills/skillLoader.ts` ships a loader that turns a folder of markdown files into agent skills — each file's first heading becomes the skill name and the body its instructions:
+
+```markdown
+# Review Go code for error handling
+Always check that errors are wrapped with %w and never discarded...
+```
+
+The loader is exposed as `globalSkillLoader` and ready to be wired into a prompt or UI surface of your choice (it is not yet surfaced in the built-in settings).
+
+### MCP server (optional sidecar)
+
+```bash
+cd mcp-server
+npm install
+npm run dev        # ts-node-dev on Express
+npm run build && npm run start
+```
+
+Endpoints: `GET /health`, `POST /mcp/context`, `POST /mcp/query`.
+
+---
+
+## Keyboard shortcuts
+
+All bindings live in one registry (`src/shared/commands.ts`) shared by the menu, the command palette and the window key handler. `Cmd` on macOS, `Ctrl` on Windows/Linux unless noted.
+
+### File & edit
+
+| Shortcut | Action |
+| --- | --- |
+| `Cmd/Ctrl+N` | New file |
+| `Cmd/Ctrl+O` | Open file |
+| `Cmd/Ctrl+Shift+O` | Open folder |
+| `Cmd/Ctrl+S` | Save |
+| `Cmd/Ctrl+Shift+S` | Save as |
+| `Cmd/Ctrl+W` | Close editor |
+| `F5` | Run active file |
+
+### Navigation & views
+
+| Shortcut | Action |
+| --- | --- |
+| `Cmd/Ctrl+P` | Quick open (files) |
+| `Cmd/Ctrl+Shift+P` | Command palette |
+| `Cmd/Ctrl+B` | Toggle sidebar |
+| `Cmd/Ctrl+J` | Toggle bottom panel |
+| `Ctrl+\`` | Toggle terminal |
+| `Ctrl+Shift+\`` | New terminal |
+| `Shift+Cmd/Ctrl+E` | Focus explorer |
+| `Shift+Cmd/Ctrl+F` | Focus search |
+| `Ctrl+Shift+G` | Focus source control |
+| `Shift+Cmd/Ctrl+M` | Show problems |
+| `Ctrl+-` / `Ctrl+Shift+-` | Navigate back / forward |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Next / previous editor |
+
+### AI & app
+
+| Shortcut | Action |
+| --- | --- |
+| `Cmd/Ctrl+Alt+B` | Toggle AI chat panel |
+| `Cmd/Ctrl+Alt+A` | Show agents view |
+| `Cmd/Ctrl+,` | Open settings |
+| `Shift+Cmd/Ctrl+/` | Keyboard shortcuts overlay |
+
+In-editor: `Ctrl/Cmd+F` find & replace, multi-cursor and folding follow standard Monaco bindings.
+
+---
+
+## Development
+
+```bash
+npm install
+npm run start        # build + launch the desktop app
+npm run dev          # same as start
+npm run build        # build renderer (Vite) + main process (tsc)
+npm run build:react  # renderer only
+npm run build:electron  # main process + preload copy
+npm run pack         # package for current platform (electron-builder --dir)
+npm run dist         # build distributable for current platform
+npm run generate-icons  # regenerate app icons into build/
+```
+
+Preload must be `.cjs` (CommonJS) — the Electron sandbox rejects ESM imports there. The app loads via `loadFile()`; there is no Vite dev server.
+
+### Project layout
+
+```
+src/
+  main/                 Electron main process
+    index.ts            BrowserWindow, IPC handlers, app menu
+    preload.cjs         contextBridge API (90+ methods)
+    agents/             Orchestrator, roles, model router, patch engine, memory
+    toolExecutor.ts     Tool dispatch + approval gates
+  renderer/
+    components/         Workbench, TitleBar, ActivityBar, AIAgent, Panel, …
+    workbench/          Layout state, commands, AI session, editor session
+    styles/
+      tokens.css        THE design system — all colors/gradients/radii live here
+      shell.css         Workbench chrome (wb-*) styles
+      app.css           Feature styles (AI panel, quick open, markdown, …)
+    skills/             Markdown skill loader
+    monacoTheme.ts      Per-theme Monaco color definitions
+mcp-server/             Optional Express MCP sidecar
+scripts/                Launchers, icon generator, version manifest
+docs/screenshots/       UI screenshots
+```
+
+**Design tokens:** `src/renderer/styles/tokens.css` is the only file that defines color. Both stylesheets consume its semantic variables (`--wb-*`); themes are classes (`theme-purple-dark`, …) applied to `<html>`.
+
+---
+
+## Settings
+
+Open via the gear in the status bar, the title bar, or the command palette.
+
+| Category | Options |
+| --- | --- |
+| **Appearance** | Theme (4), UI font size |
+| **Editor** | Font size, word wrap, minimap |
+| **AI** | Model picker, temperature, tools enabled |
+| **About** | App/Electron/Chrome/Node versions, platform |
+
+Settings persist to `localStorage` (`purple-settings-v2`).
+
+---
 
 ## Releasing an update
 
@@ -45,13 +211,13 @@ npm version patch        # or minor / major
 git push --follow-tags
 ```
 
-3. CI builds all installers, generates `version.json`, and publishes the GitHub release for `v<version>`.
+3. CI (`.github/workflows/release.yml`) builds all installers, generates `version.json`, and publishes the GitHub release for `v<version>`.
 
 `version.json` is served from the newest release (`releases/latest/download/version.json`) so the policy a client reads always belongs to a real, downloadable release. A tag that disagrees with `package.json` fails the release job.
 
 ### Update behavior
 
-Installed builds check for updates on launch and from **Help → Check for Updates…**.
+Installed builds check for updates on launch and from **Help → Check for Updates…**
 
 - **Normal update:** a dialog offers **Install Now** or **Later**; choosing Later installs it when the app quits.
 - **Critical update** (`critical: true` in `update-policy.json`, or a running version below `minimumVersion`): no prompt. It installs silently once no editor has unsaved changes (5-second grace period), or when the app quits otherwise.
@@ -59,6 +225,28 @@ Installed builds check for updates on launch and from **Help → Check for Updat
 Silent updates on macOS require a signed and notarized build; unsigned builds can download but may be blocked from applying.
 
 The target repository is configured in `package.json` under `build.publish`, and can be overridden with `PURPLE_UPDATE_REPO="owner/repo"`.
+
+---
+
+## Screenshots
+
+**Purple Dark**
+
+![Purple Dark](docs/screenshots/after-purple-dark.png)
+
+More themes: [Dark Modern](docs/screenshots/after-dark-modern.png) · [Light Modern](docs/screenshots/after-light-modern.png) · [High Contrast](docs/screenshots/after-high-contrast.png)
+
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| macOS: "app can't be opened" | Right-click → **Open**, or allow it in System Settings → Privacy & Security |
+| Terminal panel empty on Linux | Ensure `bash` exists; the PTY spawns your default shell |
+| Ollama models not listed | Confirm `curl localhost:11434/api/tags` responds |
+| Update never installs silently on macOS | Expected on unsigned builds — updates install on quit instead |
+| Renderer shows wrong theme on first paint | Purple Dark is the default; clear `localStorage` to reset |
 
 ## License
 

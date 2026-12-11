@@ -2467,16 +2467,16 @@
 }
 
 .quick-open-dialog {
-  width: 500px;
+  width: 520px;
   max-height: 440px;
   background-color: var(--quickopen-bg);
   border: 1px solid var(--quickopen-border);
-  border-radius: 6px;
+  border-radius: var(--radius-lg);
   display: flex;
   flex-direction: column;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--wb-shadow);
   overflow: hidden;
-  animation: quickOpenIn 0.1s ease;
+  animation: quickOpenIn 0.12s cubic-bezier(.2, .8, .2, 1);
 }
 
 @keyframes quickOpenIn {
