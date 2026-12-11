@@ -14,6 +14,7 @@ export type CommandCategory =
   | 'Run'
   | 'Terminal'
   | 'AI'
+  | 'Security'
   | 'Preferences'
   | 'Help';
 
@@ -53,6 +54,8 @@ export const COMMANDS: CommandDefinition[] = [
   { id: 'new-terminal', label: 'New Terminal', category: 'Terminal', accelerator: 'Ctrl+Shift+`' },
   { id: 'run-file', label: 'Run Active File', category: 'Run', accelerator: 'F5' },
   { id: 'open-settings', label: 'Open Settings', category: 'Preferences', accelerator: 'CmdOrCtrl+,' },
+  { id: 'check-updates', label: 'Check for Updates', category: 'Help' },
+  { id: 'security-scan', label: 'Security: Scan Workspace', category: 'Security' },
   { id: 'keyboard-shortcuts', label: 'Keyboard Shortcuts', category: 'Help', accelerator: 'Shift+CmdOrCtrl+/' },
   { id: 'select-model', label: 'Select Model', category: 'AI' },
 

@@ -1,11 +1,14 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Codi, IconDashboard, IconFileType, IconSearch, IconSettings } from './codicons';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { AiEngineStats, AuditEvent, SecurityFinding, SecurityReport, UpdateInfoResult, UpdateStatus } from '../electron.d.ts';
+import { Codi, IconDashboard, IconFileType, IconSearch, IconSettings, IconShield } from './codicons';
 
 export type ThemeId = 'purple-dark' | 'dark-modern' | 'light-modern' | 'high-contrast';
-export type SettingsCategory = 'appearance' | 'editor' | 'ai' | 'about';
+export type DesignStyle = 'modern' | 'classic' | 'neon';
+export type SettingsCategory = 'appearance' | 'editor' | 'ai' | 'security' | 'about';
 
 export interface WorkbenchSettings {
   theme: ThemeId;
+  design: DesignStyle;
   fontSize: number;
   wordWrap: boolean;
   minimap: boolean;
@@ -37,6 +40,7 @@ const CATEGORIES: { id: SettingsCategory; label: string; icon: React.ElementType
   { id: 'appearance', label: 'Appearance', icon: IconDashboard },
   { id: 'editor', label: 'Editor', icon: IconFileType },
   { id: 'ai', label: 'AI', icon: IconSettings },
+  { id: 'security', label: 'Security', icon: IconShield },
   { id: 'about', label: 'About', icon: Codi as any },
 ];
 
@@ -45,6 +49,12 @@ const THEMES: { value: ThemeId; label: string; description: string }[] = [
   { value: 'dark-modern', label: 'Dark Modern', description: 'Neutral dark workbench' },
   { value: 'light-modern', label: 'Light Modern', description: 'Light workbench with violet accents' },
   { value: 'high-contrast', label: 'High Contrast', description: 'Black surfaces with high-contrast borders' },
+];
+
+const DESIGNS: { value: DesignStyle; label: string; description: string }[] = [
+  { value: 'modern', label: 'Modern Violet', description: 'Layered surfaces with the signature gradient chrome' },
+  { value: 'classic', label: 'Classic Flat', description: 'Flat, square-cornered, VS Code-like restraint' },
+  { value: 'neon', label: 'Neon Glow', description: 'Cyan-to-fuchsia gradients with luminous accents' },
 ];
 
 const Toggle: React.FC<{ on: boolean; label: string; onClick: () => void }> = ({ on, label, onClick }) => (
@@ -71,6 +81,13 @@ const SettingsView: React.FC<Props> = ({
   const [category, setCategory] = useState<SettingsCategory>(initialCategory);
   const [filter, setFilter] = useState('');
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfoResult | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [securityReport, setSecurityReport] = useState<SecurityReport | null>(null);
+  const [securityAudit, setSecurityAudit] = useState<AuditEvent[]>([]);
+  const [securityScanning, setSecurityScanning] = useState(false);
+  const [engineStats, setEngineStats] = useState<AiEngineStats | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { setCategory(initialCategory); }, [initialCategory]);
@@ -79,7 +96,65 @@ const SettingsView: React.FC<Props> = ({
     window.electronAPI.getAppInfo().then((info) => {
       if (info.success) setAppInfo(info as AppInfo);
     }).catch(() => {});
+    window.electronAPI.getUpdateInfo().then((info) => {
+      if (info.success) {
+        setUpdateInfo(info);
+        setUpdateStatus(info.status);
+      }
+    }).catch(() => {});
+    const unsubscribe = window.electronAPI.onUpdateStatus((status) => {
+      setUpdateStatus(status);
+      setUpdateChecking(false);
+    });
+    window.electronAPI.securityReport().then((res) => {
+      if (res.success) {
+        setSecurityReport(res.report);
+        setSecurityAudit(res.audit);
+      }
+    }).catch(() => {});
+    window.electronAPI.aiEngineStats().then((res) => {
+      if (res.success) setEngineStats(res.stats);
+    }).catch(() => {});
+    return unsubscribe;
   }, []);
+
+  const handleSecurityScan = useCallback(async () => {
+    setSecurityScanning(true);
+    try {
+      const res = await window.electronAPI.securityScan();
+      if (res.success && res.report) setSecurityReport(res.report);
+      const audit = await window.electronAPI.securityReport();
+      if (audit.success) setSecurityAudit(audit.audit);
+    } finally {
+      setSecurityScanning(false);
+    }
+  }, []);
+
+  const handleCheckForUpdate = useCallback(async () => {
+    setUpdateChecking(true);
+    try {
+      await window.electronAPI.checkForUpdate();
+    } catch {
+      setUpdateChecking(false);
+    }
+  }, []);
+
+  const updateStateLine = useMemo(() => {
+    if (!updateStatus || updateStatus.state === 'idle') {
+      return updateInfo?.enabled === false
+        ? 'Updates are available in installed builds only.'
+        : 'Automatic checks run every 6 hours when a release feed is configured.';
+    }
+    switch (updateStatus.state) {
+      case 'checking': return 'Checking for updates…';
+      case 'available': return `Version ${updateStatus.version ?? ''} is available · downloading in the background`;
+      case 'downloading': return `Downloading update${updateStatus.version ? ` ${updateStatus.version}` : ''}… ${updateStatus.percent ?? 0}%`;
+      case 'downloaded': return `Version ${updateStatus.version ?? ''} downloaded and ready to install`;
+      case 'up-to-date': return `You're up to date (${appInfo?.version ?? ''})`;
+      case 'error': return `Update check failed: ${updateStatus.error ?? 'unknown error'}`;
+      default: return '';
+    }
+  }, [updateStatus, updateInfo, appInfo]);
 
   const query = filter.trim().toLowerCase();
 
@@ -155,6 +230,28 @@ const SettingsView: React.FC<Props> = ({
                 </button>
               ))}
               {visibleThemes.length === 0 && <div className="settings-empty">No themes match “{filter}”.</div>}
+            </div>
+          )}
+
+          {category === 'appearance' && (
+            <div className="wb-settings-section">
+              <h2>Design Style</h2>
+              <p className="wb-settings-desc">Choose how chrome, controls and highlights are styled. Works with every color theme.</p>
+              {DESIGNS.map((design) => (
+                <button
+                  key={design.value}
+                  type="button"
+                  className={`wb-theme-option ${settings.design === design.value ? 'is-selected' : ''}`}
+                  onClick={() => onChange({ design: design.value })}
+                >
+                  <span className={`wb-design-swatch is-${design.value}`} aria-hidden="true" />
+                  <span className="wb-theme-copy">
+                    <span className="wb-theme-name">{design.label}</span>
+                    <span className="wb-theme-description">{design.description}</span>
+                  </span>
+                  {settings.design === design.value && <Codi name="check" size={14} />}
+                </button>
+              ))}
             </div>
           )}
 
@@ -258,6 +355,87 @@ const SettingsView: React.FC<Props> = ({
             </div>
           )}
 
+          {category === 'security' && (
+            <div className="wb-settings-section">
+              <h2>Security Manager</h2>
+              <p className="wb-settings-desc">
+                Scans the workspace for leaked credentials, blocks dangerous commands from AI tools,
+                and redacts secrets from model output. Findings feed into every agent's guard rails.
+              </p>
+              <div className="wb-security-scanrow">
+                <div className="wb-update-text">
+                  <span className="wb-update-label">Workspace scan</span>
+                  <span className="wb-update-status">
+                    {securityReport?.scannedAt
+                      ? `${securityReport.filesScanned} files scanned · ${new Date(securityReport.scannedAt).toLocaleTimeString()}`
+                      : 'Not scanned yet — runs automatically when a folder is opened'}
+                  </span>
+                </div>
+                <div className="wb-about-actions">
+                  <button type="button" className="wb-secondary-btn" disabled={securityScanning} onClick={() => void handleSecurityScan()}>
+                    {securityScanning ? 'Scanning…' : 'Scan Workspace'}
+                  </button>
+                </div>
+              </div>
+              {securityReport && (
+                <div className="wb-severity-row">
+                  {(['critical', 'high', 'medium', 'low'] as const).map((sev) => (
+                    <span key={sev} className={`wb-severity-chip is-${sev}`}>{sev}: {securityReport.counts[sev]}</span>
+                  ))}
+                </div>
+              )}
+              {securityReport && securityReport.findings.length > 0 && (
+                <div className="wb-findings-list">
+                  {securityReport.findings.slice(0, 20).map((f: SecurityFinding) => (
+                    <div key={f.id} className="wb-finding-row">
+                      <span className={`wb-severity-chip is-${f.severity}`}>{f.severity}</span>
+                      <span className="wb-finding-detail">
+                        {f.file ? `${f.file}${f.line ? `:${f.line}` : ''} — ` : ''}{f.detail}
+                      </span>
+                    </div>
+                  ))}
+                  {securityReport.findings.length > 20 && (
+                    <div className="wb-finding-row"><span className="wb-finding-detail">…and {securityReport.findings.length - 20} more</span></div>
+                  )}
+                </div>
+              )}
+              {securityReport && securityReport.findings.length === 0 && securityReport.scannedAt && (
+                <p className="wb-settings-desc">No known secrets or dangerous patterns found. Placeholder values are ignored.</p>
+              )}
+              <h2>AI Engine</h2>
+              <p className="wb-settings-desc">Token usage per agent role, and outputs sanitized for leaked secrets.</p>
+              <dl className="wb-about-grid">
+                <dt>Model calls</dt><dd>{engineStats?.totalCalls ?? 0}</dd>
+                <dt>Tokens in</dt><dd>{(engineStats?.tokensIn ?? 0).toLocaleString()}</dd>
+                <dt>Tokens out</dt><dd>{(engineStats?.tokensOut ?? 0).toLocaleString()}</dd>
+                <dt>Sanitized outputs</dt><dd>{engineStats?.sanitizedOutputs ?? 0}</dd>
+              </dl>
+              {engineStats && Object.keys(engineStats.byRole).length > 0 && (
+                <dl className="wb-about-grid">
+                  {Object.entries(engineStats.byRole).map(([role, usage]) => (
+                    <React.Fragment key={role}>
+                      <dt>{role}</dt>
+                      <dd>{usage.calls} call{usage.calls === 1 ? '' : 's'} · ↑{usage.tokensIn.toLocaleString()} ↓{usage.tokensOut.toLocaleString()}</dd>
+                    </React.Fragment>
+                  ))}
+                </dl>
+              )}
+              {securityAudit.length > 0 && (
+                <>
+                  <h2>Audit Log</h2>
+                  <div className="wb-findings-list">
+                    {securityAudit.slice(0, 10).map((event, i) => (
+                      <div key={i} className="wb-finding-row">
+                        <span className={`wb-severity-chip ${event.severity ? `is-${event.severity}` : 'is-info'}`}>{event.kind}</span>
+                        <span className="wb-finding-detail">{new Date(event.at).toLocaleTimeString()} — {event.detail}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
           {category === 'about' && (
             <div className="wb-settings-section">
               <h2>About Purple IDE</h2>
@@ -270,8 +448,29 @@ const SettingsView: React.FC<Props> = ({
                 <dt>Node.js</dt><dd>{appInfo?.node || '—'}</dd>
                 <dt>Platform</dt><dd>{appInfo?.platform || navigator.platform}</dd>
               </dl>
-              <div className="wb-about-actions">
-                <button type="button" className="wb-secondary-btn" onClick={() => void window.electronAPI.showAbout()}>Open System About Panel</button>
+              <div className="wb-update-row">
+                <div className="wb-update-text">
+                  <span className="wb-update-label">Updates</span>
+                  <span className={`wb-update-status${updateStatus?.state === 'downloaded' ? ' is-ready' : ''}`}>{updateStateLine}</span>
+                  {updateStatus?.notes && updateStatus.state === 'downloaded' && (
+                    <span className="wb-update-notes">{updateStatus.notes}</span>
+                  )}
+                </div>
+                <div className="wb-about-actions">
+                  {updateStatus?.state === 'downloaded' ? (
+                    <button type="button" className="wb-primary-btn" onClick={() => void window.electronAPI.installUpdate()}>Restart to Update</button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="wb-secondary-btn"
+                      disabled={updateChecking || updateStatus?.state === 'downloading'}
+                      onClick={() => void handleCheckForUpdate()}
+                    >
+                      {updateChecking ? 'Checking…' : 'Check for Updates'}
+                    </button>
+                  )}
+                  <button type="button" className="wb-secondary-btn" onClick={() => void window.electronAPI.showAbout()}>System About</button>
+                </div>
               </div>
               <p className="wb-settings-credit">Icons: Codicons by Microsoft, CC BY 4.0. Editor: Monaco (MIT). See THIRD_PARTY_NOTICES.</p>
             </div>

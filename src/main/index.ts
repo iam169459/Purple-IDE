@@ -12,6 +12,9 @@ import { executeTool } from './toolExecutor.js';
 import { agentOrchestrator } from './agents/orchestrator.js';
 import { modelRouter } from './agents/modelRouter.js';
 import { memoryManager } from './agents/memoryManager.js';
+import { projectContext } from './projectContext.js';
+import { securityManager } from './securityManager.js';
+import { aiEngine } from './aiEngine.js';
 import { isRequiredUpdate, type VersionManifest } from './updatePolicy.js';
 import electronUpdater from 'electron-updater';
 const autoUpdater = electronUpdater.autoUpdater;
@@ -55,6 +58,26 @@ let pendingNotes: string | null = null;
 let dirtyEditorCount = 0;
 let dirtyWaitNotified = false;
 let criticalInstallTimer: ReturnType<typeof setTimeout> | null = null;
+
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+interface UpdateStatusPayload {
+  state: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'error';
+  version: string | null;
+  percent: number | null;
+  required: boolean;
+  notes: string | null;
+  error: string | null;
+}
+
+let updateStatus: UpdateStatusPayload = {
+  state: 'idle', version: null, percent: null, required: false, notes: null, error: null,
+};
+
+function setUpdateStatus(patch: Partial<UpdateStatusPayload>) {
+  updateStatus = { ...updateStatus, ...patch };
+  send('update:status', updateStatus);
+}
 
 function resolveUpdateRepo(): UpdateRepo | null {
   const candidates: string[] = [];
@@ -247,14 +270,23 @@ async function checkForUpdates(manual: boolean): Promise<{ success: boolean; ver
 
 autoUpdater.on('checking-for-update', () => {
   console.log('Checking for updates...');
+  setUpdateStatus({ state: 'checking', error: null });
 });
 
 autoUpdater.on('update-available', (info: { version?: string }) => {
   console.log('Update available:', info.version, pendingRequiredUpdate ? '(required)' : '');
+  setUpdateStatus({
+    state: 'available',
+    version: info.version ?? null,
+    percent: null,
+    required: pendingRequiredUpdate,
+    notes: pendingNotes,
+  });
 });
 
 autoUpdater.on('update-not-available', () => {
   console.log('No update available.');
+  setUpdateStatus({ state: 'up-to-date', percent: null, required: false });
   if (!manualUpdateCheck) return;
   manualUpdateCheck = false;
   void dialog.showMessageBox({
@@ -268,6 +300,7 @@ autoUpdater.on('update-not-available', () => {
 
 autoUpdater.on('download-progress', (progress: { percent?: number }) => {
   console.log(`Update download: ${Math.round(progress.percent ?? 0)}%`);
+  setUpdateStatus({ state: 'downloading', percent: Math.round(progress.percent ?? 0) });
 });
 
 autoUpdater.on('update-downloaded', (info: { version?: string }) => {
@@ -275,6 +308,7 @@ autoUpdater.on('update-downloaded', (info: { version?: string }) => {
   const wasManual = manualUpdateCheck;
   manualUpdateCheck = false;
   console.log('Update downloaded:', pendingVersion, pendingRequiredUpdate ? '(required)' : '');
+  setUpdateStatus({ state: 'downloaded', version: pendingVersion, percent: 100, required: pendingRequiredUpdate });
 
   if (pendingRequiredUpdate) {
     // No permission prompt for required releases; see scheduleCriticalInstall.
@@ -287,6 +321,7 @@ autoUpdater.on('update-downloaded', (info: { version?: string }) => {
 
 autoUpdater.on('error', (err: Error) => {
   console.error('Update error:', err.message);
+  setUpdateStatus({ state: 'error', error: err.message });
   if (!manualUpdateCheck) return;
   manualUpdateCheck = false;
   void dialog.showMessageBox({
@@ -306,6 +341,22 @@ ipcMain.handle('install-update', () => {
   return { success: true };
 });
 
+ipcMain.handle('security-scan', async () => {
+  const report = await securityManager.scanWorkspace();
+  return { success: true, report };
+});
+
+ipcMain.handle('security-report', () => ({
+  success: true,
+  report: securityManager.getReport(),
+  audit: securityManager.getAudit(),
+}));
+
+ipcMain.handle('ai-engine-stats', () => ({
+  success: true,
+  stats: aiEngine.getStats(),
+}));
+
 ipcMain.handle('get-update-info', () => ({
   success: true,
   version: app.getVersion(),
@@ -313,6 +364,7 @@ ipcMain.handle('get-update-info', () => ({
   repo: updateRepo ? `${updateRepo.owner}/${updateRepo.repo}` : null,
   required: pendingRequiredUpdate,
   notes: pendingNotes,
+  status: updateStatus,
 }));
 
 let mainWindow: BrowserWindow | null = null;
@@ -369,11 +421,13 @@ function isPathSafe(resolved: string): boolean {
 
 function listEntries(dirPath: string) {
   const entries = fs.readdirSync(dirPath, { withFileTypes: true });
-  return entries.map(e => ({
-    name: e.name,
-    path: path.join(dirPath, e.name),
-    isDirectory: e.isDirectory(),
-  }));
+  return entries
+    .filter(e => !(e.isDirectory() && e.name === '.purple'))
+    .map(e => ({
+      name: e.name,
+      path: path.join(dirPath, e.name),
+      isDirectory: e.isDirectory(),
+    }));
 }
 
 function runShellCommand(command: string, cwd: string, timeoutMs = 30000): Promise<{
@@ -408,6 +462,42 @@ function runShellCommand(command: string, cwd: string, timeoutMs = 30000): Promi
 // OpenAI-compatible chat completion URL resolution
 // ---------------------------------------------------------------------------
 
+function isAnthropicEndpoint(endpoint: string): boolean {
+  return /anthropic/i.test(endpoint);
+}
+
+function resolveAnthropicUrl(endpoint: string): string {
+  const base = (endpoint || '').replace(/\/+$/, '');
+  if (!base) throw new Error('Empty endpoint');
+  if (/\/messages$/.test(base)) return base;
+  if (/\/v\d+$/.test(base)) return base + '/messages';
+  return base + '/v1/messages';
+}
+
+/** Split OpenAI-style messages into an Anthropic Messages API body. */
+function buildAnthropicBody(messages: { role: string; content: string }[], model: string, temperature: number | undefined, maxTokens: number | undefined, stream: boolean) {
+  const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
+  const rest = messages
+    .filter(m => m.role !== 'system')
+    .map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: m.content }));
+  return JSON.stringify({
+    model,
+    max_tokens: maxTokens ?? 4096,
+    temperature: temperature ?? 0.3,
+    stream,
+    ...(system ? { system } : {}),
+    messages: rest.length ? rest : [{ role: 'user', content: 'Hello' }],
+  });
+}
+
+function buildAnthropicHeaders(apiKey: string): Record<string, string> {
+  return {
+    'Content-Type': 'application/json',
+    'x-api-key': apiKey,
+    'anthropic-version': '2023-06-01',
+  };
+}
+
 function resolveChatUrl(endpoint: string): string {
   const base = (endpoint || '').replace(/\/+$/, '');
   if (!base) throw new Error('Empty endpoint');
@@ -438,6 +528,23 @@ interface ChatOptions {
 }
 
 async function chatCompletion(opts: ChatOptions, signal: AbortSignal): Promise<{ content: string; usage?: any }> {
+  if (isAnthropicEndpoint(opts.endpoint)) {
+    const res = await fetch(resolveAnthropicUrl(opts.endpoint), {
+      method: 'POST',
+      headers: buildAnthropicHeaders(opts.apiKey),
+      body: buildAnthropicBody(opts.messages, opts.model, opts.temperature, opts.maxTokens, false),
+      signal,
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`HTTP ${res.status}${text ? `: ${text.slice(0, 300)}` : ''}`);
+    }
+    const data = await res.json();
+    const content = Array.isArray(data.content)
+      ? data.content.map((c: any) => c?.text || '').join('')
+      : '';
+    return { content, usage: data.usage };
+  }
   const url = resolveChatUrl(opts.endpoint);
   const res = await fetch(url, {
     method: 'POST',
@@ -683,7 +790,7 @@ function buildMenu() {
 // File watcher
 // ---------------------------------------------------------------------------
 
-const WATCH_IGNORE = /[/\\](node_modules|\.git|dist|build|__pycache__)([/\\]|$)|\.DS_Store|[/\\]\.agent([/\\]|$)/;
+const WATCH_IGNORE = /[/\\](node_modules|\.git|dist|build|__pycache__)([/\\]|$)|\.DS_Store|[/\\]\.(agent|purple)([/\\]|$)/;
 
 function startWatcher(root: string) {
   stopWatcher();
@@ -695,6 +802,7 @@ function startWatcher(root: string) {
       if (!fs.existsSync(full) || fs.statSync(full).isDirectory()) return;
       let content = '';
       try { content = fs.readFileSync(full, 'utf-8'); } catch { return; }
+      projectContext.noteFileChanged(path.relative(root, full));
       send('file-changed', full);
       send('workspace:file-changed', { path: full, content });
     });
@@ -729,6 +837,12 @@ ipcMain.handle('save-file', async (_e, filePath: string, content: string) => {
     fs.writeFileSync(filePath, content, 'utf-8');
     const relativePath = workspaceRoot && filePath.startsWith(workspaceRoot)
       ? path.relative(workspaceRoot, filePath) : filePath;
+    projectContext.noteFileChanged(relativePath);
+    if (workspaceRoot && filePath.startsWith(workspaceRoot)) {
+      void securityManager.scanFile(filePath, relativePath).then((findings) => {
+        if (findings.length > 0) send('security:findings', { file: relativePath, findings });
+      });
+    }
     send('file-written', { relativePath, resolvedPath: filePath, content });
     return { success: true };
   } catch (error) {
@@ -752,6 +866,9 @@ ipcMain.handle('select-directory', async () => {
   const isNewRoot = selected !== workspaceRoot;
   workspaceRoot = selected;
   memoryManager.setWorkspace(selected);
+  projectContext.setWorkspace(selected);
+  securityManager.setWorkspace(selected);
+  void securityManager.scanWorkspace();
   if (isNewRoot) startWatcher(selected);
   return { success: true, path: selected };
 });
@@ -780,6 +897,8 @@ ipcMain.handle('save-file-as', async (_e, suggestedPath: string, content: string
   try {
     fs.mkdirSync(path.dirname(result.filePath), { recursive: true });
     fs.writeFileSync(result.filePath, content, 'utf-8');
+    projectContext.noteFileChanged(workspaceRoot && result.filePath.startsWith(workspaceRoot)
+      ? path.relative(workspaceRoot, result.filePath) : result.filePath);
     send('file-written', {
       relativePath: workspaceRoot && result.filePath.startsWith(workspaceRoot)
         ? path.relative(workspaceRoot, result.filePath)
@@ -1046,11 +1165,14 @@ ipcMain.handle('ai-chat-stream', async (_e, messages: { role: string; content: s
   const signal = chatAbort.signal;
   let full = '';
   try {
-    const url = resolveChatUrl(endpoint);
+    const anthropic = isAnthropicEndpoint(endpoint);
+    const url = anthropic ? resolveAnthropicUrl(endpoint) : resolveChatUrl(endpoint);
     const res = await fetch(url, {
       method: 'POST',
-      headers: buildHeaders(endpoint, apiKey),
-      body: JSON.stringify({ model, messages, temperature: temperature ?? 0.3, stream: true }),
+      headers: anthropic ? buildAnthropicHeaders(apiKey) : buildHeaders(endpoint, apiKey),
+      body: anthropic
+        ? buildAnthropicBody(messages, model, temperature, undefined, true)
+        : JSON.stringify({ model, messages, temperature: temperature ?? 0.3, stream: true }),
       signal,
     });
     if (!res.ok) {
@@ -1076,7 +1198,9 @@ ipcMain.handle('ai-chat-stream', async (_e, messages: { role: string; content: s
         if (payload === '[DONE]') continue;
         try {
           const json = JSON.parse(payload);
-          const delta: string = json.choices?.[0]?.delta?.content ?? json.choices?.[0]?.text ?? '';
+          const delta: string = anthropic
+            ? (json.delta?.text ?? json.content_block?.text ?? '')
+            : (json.choices?.[0]?.delta?.content ?? json.choices?.[0]?.text ?? '');
           if (delta) {
             full += delta;
             send('ai-stream-chunk', delta);
@@ -1578,7 +1702,12 @@ app.whenReady().then(() => {
     version: process.versions.electron,
   });
   // Background check on launch; failures stay silent so offline users are unaffected.
-  if (updatesSupported()) void checkForUpdates(false);
+  if (updatesSupported()) {
+    void checkForUpdates(false);
+    setInterval(() => {
+      if (!checkInFlight) void checkForUpdates(false);
+    }, UPDATE_CHECK_INTERVAL_MS);
+  }
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
