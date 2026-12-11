@@ -265,6 +265,8 @@ The target repository is configured in `package.json` under `build.publish`, and
 
 ![Purple Dark](docs/screenshots/after-purple-dark.png)
 
+Design styles on the same theme: [Neon](docs/screenshots/design-neon.png) · [Classic](docs/screenshots/design-classic.png)
+
 More themes: [Dark Modern](docs/screenshots/after-dark-modern.png) · [Light Modern](docs/screenshots/after-light-modern.png) · [High Contrast](docs/screenshots/after-high-contrast.png)
 
 ---
