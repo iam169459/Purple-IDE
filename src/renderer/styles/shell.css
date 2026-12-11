@@ -70,7 +70,7 @@
   align-items: center;
   gap: 2px;
   padding: 0 7px;
-  background: var(--wb-titlebar);
+  background: var(--wb-titlebar) var(--wb-grad-titlebar);
   border-bottom: 1px solid var(--wb-border);
   -webkit-app-region: drag;
   user-select: none;
@@ -158,26 +158,28 @@
   left: 50%;
   transform: translateX(-50%);
   width: min(470px, 40vw);
-  height: 26px;
+  height: 27px;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 9px;
-  border-radius: 6px;
+  padding: 0 11px;
+  border-radius: 8px;
   border: 1px solid var(--wb-border);
   background: var(--wb-input);
   color: var(--wb-text-muted);
   font-size: 11.5px;
   cursor: pointer;
   z-index: 3;
+  box-shadow: var(--am-shadow-sm);
   -webkit-app-region: no-drag;
-  transition: border-color 100ms ease, background 100ms ease, color 100ms ease;
+  transition: border-color 100ms ease, background 100ms ease, color 100ms ease, box-shadow 100ms ease;
 }
 
 .wb-command-center:hover {
   border-color: var(--wb-border-strong);
   background: var(--wb-hover);
   color: var(--wb-text-dim);
+  box-shadow: 0 0 0 1px var(--wb-accent-soft), var(--am-shadow-sm);
 }
 
 .wb-command-center .codicon {
@@ -332,10 +334,12 @@
   content: "";
   position: absolute;
   left: 0;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: var(--wb-accent-line);
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--wb-grad-accent);
+  box-shadow: 0 0 10px rgba(168, 85, 247, 0.45);
 }
 
 .wb-activity-btn.is-active .codicon {
@@ -356,8 +360,8 @@
   display: grid;
   place-items: center;
   border-radius: 8px;
-  background: var(--wb-accent);
-  color: #ffffff;
+  background: var(--wb-badge);
+  color: var(--wb-badge-text);
   font-size: 9px;
   font-weight: 700;
   line-height: 1;
@@ -1131,6 +1135,7 @@
 .wb-tab.is-active {
   background: var(--wb-tab-active);
   color: var(--wb-text);
+  font-weight: 500;
 }
 
 .wb-tab.is-active::before {
@@ -1139,8 +1144,9 @@
   left: 0;
   right: 0;
   top: 0;
-  height: 1px;
-  background: var(--wb-accent);
+  height: 2px;
+  background: var(--wb-grad-accent);
+  box-shadow: 0 0 8px rgba(168, 85, 247, 0.5);
 }
 
 .wb-tab-icon {
@@ -1367,7 +1373,18 @@
 
 .wb-bottom-tab.is-active {
   color: var(--wb-text);
-  border-bottom-color: var(--wb-accent);
+  border-bottom-color: transparent;
+}
+
+.wb-bottom-tab.is-active::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: var(--wb-grad-accent);
 }
 
 .wb-panel-badge {
@@ -2011,8 +2028,13 @@
 }
 
 .wb-ai-panel .ai-btn-primary {
-  background: var(--wb-accent);
+  background: var(--wb-grad-accent);
   color: #ffffff;
+  border-radius: var(--radius-control);
+}
+
+.wb-ai-panel .ai-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.12);
 }
 
 /* ---------------------------------------------------------------- status --- */
@@ -2021,7 +2043,7 @@
   height: var(--wb-status-height);
   display: flex;
   align-items: stretch;
-  background: var(--wb-status);
+  background: var(--wb-status) var(--wb-grad-status);
   color: var(--wb-text-dim);
   border-top: 1px solid var(--wb-border);
   font-size: 11px;
@@ -2219,6 +2241,10 @@
   line-height: 1.15;
   font-weight: 650;
   letter-spacing: -0.02em;
+  background: var(--wb-grad-accent);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
   color: var(--wb-text);
 }
 
@@ -2403,7 +2429,6 @@
   justify-content: center;
   padding-top: 96px;
   z-index: 1000;
-  backdrop-filter: blur(2px);
 }
 
 .wb-command-palette {
@@ -2562,7 +2587,6 @@
   justify-content: center;
   padding-top: 96px;
   z-index: 1000;
-  backdrop-filter: blur(2px);
 }
 
 .quick-open-dialog {
@@ -2634,7 +2658,6 @@
   justify-content: center;
   padding-top: 96px;
   z-index: 1100;
-  backdrop-filter: blur(2px);
 }
 
 .wb-picker {
@@ -2874,8 +2897,7 @@
   position: fixed;
   inset: 0;
   z-index: 1200;
-  background: rgba(4, 2, 10, 0.55);
-  backdrop-filter: blur(2px);
+  background: var(--overlay-bg);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2886,7 +2908,7 @@
   width: min(900px, calc(100vw - 56px));
   height: min(660px, calc(100vh - 90px));
   border: 1px solid var(--wb-border-strong);
-  border-radius: 9px;
+  border-radius: var(--radius-lg);
   box-shadow: var(--wb-shadow);
   overflow: hidden;
 }
