@@ -13,6 +13,8 @@ import { SECURITY_SYSTEM_PROMPT, SECURITY_TOOLS } from './roles/security.js';
 import { DEVOPS_SYSTEM_PROMPT, DEVOPS_TOOLS } from './roles/devops.js';
 import { DOCS_SYSTEM_PROMPT, DOCS_TOOLS } from './roles/docs.js';
 import { projectContext } from '../projectContext.js';
+import { securityManager } from '../securityManager.js';
+import { aiEngine } from '../aiEngine.js';
 import { executeTool } from '../toolExecutor.js';
 import type { ToolCall } from '../toolParser.js';
 import { extractToolCalls } from '../toolParser.js';
@@ -148,6 +150,7 @@ export class AgentOrchestrator {
     memoryManager.setWorkspace(workspaceRoot);
     this.workspaceRoot = workspaceRoot;
     projectContext.setWorkspace(workspaceRoot);
+    securityManager.setWorkspace(workspaceRoot);
     const memoryContext = memoryManager.getContextForPrompt(4000);
     const purpleContext = projectContext.readForPrompt(4000);
 
@@ -158,11 +161,16 @@ export class AgentOrchestrator {
       { role: 'system', content: PLANNER_SYSTEM_PROMPT },
       {
         role: 'user',
-        content: `Goal: ${goal}\n\nWorkspace memory:\n${memoryContext || '(empty workspace — new project)'}\n\nAuto-generated project context (.purple/purple.md):\n${purpleContext || '(not generated yet)'}\n\nCreate the task DAG JSON.`,
+        content: `Goal: ${goal}\n\n${aiEngine.buildContext({
+          role: 'planner',
+          memoryContext: memoryContext || '(empty workspace — new project)',
+          projectContext: purpleContext || '(not generated yet)',
+        })}\n\nCreate the task DAG JSON.`,
       },
     ];
 
     this.abortController = new AbortController();
+    const promptTokens = aiEngine.estimateTokens(messages.map(m => m.content).join('\n'));
     const response = await modelRouter.chatStream(messages, {
       temperature: 0.2,
       maxTokens: 4096,
@@ -170,8 +178,9 @@ export class AgentOrchestrator {
     }, {
       onDelta: (_d, full) => this.thoughtDelta('Planner', full),
     });
+    aiEngine.recordUsage('planner', response.model ?? 'unknown', promptTokens, aiEngine.estimateTokens(response.content));
 
-    const tasks = this.parseTaskDag(response.content);
+    const tasks = this.parseTaskDag(aiEngine.sanitizeOutput(response.content).text);
     this.tasks = tasks;
     memoryManager.updateTaskQueue(tasks);
     memoryManager.recordArchitectureFromPlan(goal, tasks);
@@ -263,6 +272,7 @@ export class AgentOrchestrator {
         const messages = this.buildTaskMessages(task, role.prompt, history);
         this.thought(task.role, iteration === 0 ? `Starting: ${task.description.slice(0, 120)}` : 'Continuing...');
 
+        const promptTokens = aiEngine.estimateTokens(messages.map(m => m.content).join('\n'));
         const response = await modelRouter.chatStream(messages, {
           temperature: task.role === 'planner' ? 0.2 : 0.3,
           maxTokens: 4096,
@@ -270,20 +280,22 @@ export class AgentOrchestrator {
         }, {
           onDelta: (_d, full) => this.thoughtDelta(task.role, full),
         });
+        aiEngine.recordUsage(task.role, response.model ?? 'unknown', promptTokens, aiEngine.estimateTokens(response.content));
+        const sanitized = aiEngine.sanitizeOutput(response.content);
 
-        history.push({ role: 'assistant', content: response.content });
-        this.emit('agent:thought-stream', { agent: task.role, thought: response.content.slice(0, 2000), final: true, iteration });
+        history.push({ role: 'assistant', content: sanitized.text });
+        this.emit('agent:thought-stream', { agent: task.role, thought: sanitized.text.slice(0, 2000), final: true, iteration });
 
         // apply_patch embedded as a ```diff block without JSON wrapper
-        const embedded = this.tryEmbeddedPatch(response.content);
+        const embedded = this.tryEmbeddedPatch(sanitized.text);
         const toolCalls: ToolCall[] = embedded
-          ? [embedded, ...extractToolCalls(response.content).filter(c => c.tool !== 'apply_patch')]
-          : extractToolCalls(response.content);
+          ? [embedded, ...extractToolCalls(sanitized.text).filter(c => c.tool !== 'apply_patch')]
+          : extractToolCalls(sanitized.text);
 
         if (toolCalls.length === 0) {
-          task.summary = response.content.slice(0, 2000);
+          task.summary = sanitized.text.slice(0, 2000);
           task.status = 'done';
-          this.recordTaskMemory(task, response.content);
+          this.recordTaskMemory(task, sanitized.text);
           this.thought(task.role, 'Task completed');
           break;
         }
@@ -326,11 +338,17 @@ export class AgentOrchestrator {
     const memoryContext = memoryManager.getContextForPrompt(4000);
     const purpleContext = projectContext.readForPrompt(4000);
     const fileContext = this.describeExpectedFiles(task);
+    const contextBlock = aiEngine.buildContext({
+      role: task.role,
+      memoryContext: memoryContext || '(none)',
+      projectContext: purpleContext || '(none)',
+      fileContext,
+    });
     return [
       { role: 'system', content: systemPrompt },
       {
         role: 'user',
-        content: `Task (${task.id}): ${task.description}\nExpected files: ${task.expectedFiles.join(', ') || '(decide based on the task)'}\nMode: ${this.mode}\n\nWorkspace memory:\n${memoryContext || '(none)'}\n\nAuto-generated project context (.purple/purple.md):\n${purpleContext || '(none)'}\n\nWorkspace context:\n${fileContext}`,
+        content: `Task (${task.id}): ${task.description}\nExpected files: ${task.expectedFiles.join(', ') || '(decide based on the task)'}\nMode: ${this.mode}\n\n${contextBlock}`,
       },
       ...history,
     ];

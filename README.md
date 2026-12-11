@@ -17,6 +17,8 @@ A modern, lightweight IDE and multi-agent coding tool in one desktop app — bui
 | **Agent teams** | Orchestrated sub-agent swarms with 11 roles: planner, architect, frontend, backend, database, debugger, tester, reviewer, security, devops, docs — plus 7 ready-made team presets |
 | **Model router** | One interface across 13 providers: Gemini, Groq, OpenRouter, Ollama, OpenAI, Anthropic (Claude), Mistral, DeepSeek, Together, xAI, LM Studio, llama.cpp, vLLM — with automatic failover down the chain |
 | **purple.md context** | A hidden `.purple/purple.md` file is created in every opened project: full structure, detected stack, key files, and a rolling activity log. Every sub-agent reads it before planning or editing, and the IDE refreshes it automatically after every task and file change |
+| **Security manager** | Workspace secret scanning (cloud keys, tokens, private keys, hardcoded passwords — with placeholder filtering), dangerous-command blocking for AI-run shell commands, secret redaction of model output, and a security audit log |
+| **AI engine** | Central runtime that assembles one canonical context (project structure + memory + security guard rails) for every role, sanitizes responses, and keeps a per-role token ledger visible in Settings |
 | **Memory** | Per-project memories with manual add/remove and auto-capture, injected into every session |
 | **Skills** | Drop `.md` skill files into a folder and they become available to the agent |
 | **MCP server** | Optional Express MCP sidecar (`/health`, `/mcp/context`, `/mcp/query`) to feed external context into the IDE |
@@ -91,6 +93,23 @@ Teams live in the **Agents** side view. Each preset bundles role-specialized sub
 | Greenfield Build | architect → planner → frontend → backend → database → tester |
 
 Modes change how the swarm behaves: **vibe** (autonomous), **plan**, **ask**, **edit**, **review**, **debug**. The orchestrator routes each task to the right role, streams per-agent thoughts into the chat, and every file-changing tool call passes an approval gate before it touches disk. Failed tasks automatically re-route to the debugger role.
+
+### Security manager
+
+`src/main/securityManager.ts` guards both the IDE and the agents:
+
+- **Secret scanning** — the workspace is scanned when a folder opens and on demand (`Settings → Security → Scan Workspace`, or the command palette's *Security: Scan Workspace*). Detects AWS/OpenAI/Anthropic/Google/Slack/GitHub credentials, private key blocks, JWTs and hardcoded `password = "…"`-style assignments; placeholder values (`your-…`, `<…>`, `${…}`, test fixtures) are ignored. Saving a file re-scans it in the background.
+- **Command guard** — shell commands issued by AI tools (`run_code`) pass a verdict check: destructive commands (`rm -rf /`, `mkfs`, `dd of=/dev/…`, fork bombs, shutdown) and privilege escalation (`sudo`, piped remote scripts) are blocked outright; risky-but-legitimate ones (`git push --force`, `npm publish`) run with a warning. Everything lands in the audit log.
+- **Write guard** — an AI tool cannot write a file containing critical credentials; the write is refused with an explanation pointing to environment variables.
+- **Audit log** — last 100 security events, visible in `Settings → Security`.
+
+### AI engine
+
+`src/main/aiEngine.ts` is the runtime between the IDE and the models:
+
+- **Canonical context assembly** — one `buildContext()` composes role identity → project context (`.purple/purple.md`) → workspace memory → security guard rails → relevant files, in that order, for the planner and every task role.
+- **Output sanitization** — every model response is redacted for credential-shaped strings before it is parsed, applied, or displayed, so an echoed or hallucinated secret can never reach your workspace.
+- **Usage ledger** — per-role token accounting (calls, tokens in/out), reported in `Settings → Security` alongside the audit log.
 
 ### `.purple/purple.md` — self-updating project context
 
@@ -224,6 +243,7 @@ Open via the gear in the status bar, the title bar, or the command palette.
 | **Appearance** | Theme (4), Design style (Modern / Classic / Neon), UI font size |
 | **Editor** | Font size, word wrap, minimap |
 | **AI** | Model picker, temperature, tools enabled |
+| **Security** | Workspace secret scan, findings by severity, audit log, AI engine token ledger |
 | **About** | App/Electron/Chrome/Node versions, platform, check for updates / restart to update |
 
 Settings persist to `localStorage` (`purple-settings-v2`).

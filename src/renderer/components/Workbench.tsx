@@ -201,6 +201,7 @@ const WorkbenchShell: React.FC = () => {
     'run-file': () => { void runActiveFile(); },
     'open-settings': () => openSettings('appearance'),
     'check-updates': () => openSettings('about'),
+    'security-scan': () => { openSettings('security'); void window.electronAPI.securityScan(); },
     'keyboard-shortcuts': () => setShortcutsOpen(true),
     'select-model': () => setModelPickerOpen(true),
     'go-back': goBack,

@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { UpdateInfoResult, UpdateStatus } from '../electron.d.ts';
-import { Codi, IconDashboard, IconFileType, IconSearch, IconSettings } from './codicons';
+import type { AiEngineStats, AuditEvent, SecurityFinding, SecurityReport, UpdateInfoResult, UpdateStatus } from '../electron.d.ts';
+import { Codi, IconDashboard, IconFileType, IconSearch, IconSettings, IconShield } from './codicons';
 
 export type ThemeId = 'purple-dark' | 'dark-modern' | 'light-modern' | 'high-contrast';
 export type DesignStyle = 'modern' | 'classic' | 'neon';
-export type SettingsCategory = 'appearance' | 'editor' | 'ai' | 'about';
+export type SettingsCategory = 'appearance' | 'editor' | 'ai' | 'security' | 'about';
 
 export interface WorkbenchSettings {
   theme: ThemeId;
@@ -40,6 +40,7 @@ const CATEGORIES: { id: SettingsCategory; label: string; icon: React.ElementType
   { id: 'appearance', label: 'Appearance', icon: IconDashboard },
   { id: 'editor', label: 'Editor', icon: IconFileType },
   { id: 'ai', label: 'AI', icon: IconSettings },
+  { id: 'security', label: 'Security', icon: IconShield },
   { id: 'about', label: 'About', icon: Codi as any },
 ];
 
@@ -83,6 +84,10 @@ const SettingsView: React.FC<Props> = ({
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfoResult | null>(null);
   const [updateChecking, setUpdateChecking] = useState(false);
+  const [securityReport, setSecurityReport] = useState<SecurityReport | null>(null);
+  const [securityAudit, setSecurityAudit] = useState<AuditEvent[]>([]);
+  const [securityScanning, setSecurityScanning] = useState(false);
+  const [engineStats, setEngineStats] = useState<AiEngineStats | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { setCategory(initialCategory); }, [initialCategory]);
@@ -101,7 +106,28 @@ const SettingsView: React.FC<Props> = ({
       setUpdateStatus(status);
       setUpdateChecking(false);
     });
+    window.electronAPI.securityReport().then((res) => {
+      if (res.success) {
+        setSecurityReport(res.report);
+        setSecurityAudit(res.audit);
+      }
+    }).catch(() => {});
+    window.electronAPI.aiEngineStats().then((res) => {
+      if (res.success) setEngineStats(res.stats);
+    }).catch(() => {});
     return unsubscribe;
+  }, []);
+
+  const handleSecurityScan = useCallback(async () => {
+    setSecurityScanning(true);
+    try {
+      const res = await window.electronAPI.securityScan();
+      if (res.success && res.report) setSecurityReport(res.report);
+      const audit = await window.electronAPI.securityReport();
+      if (audit.success) setSecurityAudit(audit.audit);
+    } finally {
+      setSecurityScanning(false);
+    }
   }, []);
 
   const handleCheckForUpdate = useCallback(async () => {
@@ -326,6 +352,87 @@ const SettingsView: React.FC<Props> = ({
                   <Toggle on={settings.aiToolsEnabled} label="Agent tools" onClick={() => onChange({ aiToolsEnabled: !settings.aiToolsEnabled })} />
                 </div>
               </div>
+            </div>
+          )}
+
+          {category === 'security' && (
+            <div className="wb-settings-section">
+              <h2>Security Manager</h2>
+              <p className="wb-settings-desc">
+                Scans the workspace for leaked credentials, blocks dangerous commands from AI tools,
+                and redacts secrets from model output. Findings feed into every agent's guard rails.
+              </p>
+              <div className="wb-security-scanrow">
+                <div className="wb-update-text">
+                  <span className="wb-update-label">Workspace scan</span>
+                  <span className="wb-update-status">
+                    {securityReport?.scannedAt
+                      ? `${securityReport.filesScanned} files scanned · ${new Date(securityReport.scannedAt).toLocaleTimeString()}`
+                      : 'Not scanned yet — runs automatically when a folder is opened'}
+                  </span>
+                </div>
+                <div className="wb-about-actions">
+                  <button type="button" className="wb-secondary-btn" disabled={securityScanning} onClick={() => void handleSecurityScan()}>
+                    {securityScanning ? 'Scanning…' : 'Scan Workspace'}
+                  </button>
+                </div>
+              </div>
+              {securityReport && (
+                <div className="wb-severity-row">
+                  {(['critical', 'high', 'medium', 'low'] as const).map((sev) => (
+                    <span key={sev} className={`wb-severity-chip is-${sev}`}>{sev}: {securityReport.counts[sev]}</span>
+                  ))}
+                </div>
+              )}
+              {securityReport && securityReport.findings.length > 0 && (
+                <div className="wb-findings-list">
+                  {securityReport.findings.slice(0, 20).map((f: SecurityFinding) => (
+                    <div key={f.id} className="wb-finding-row">
+                      <span className={`wb-severity-chip is-${f.severity}`}>{f.severity}</span>
+                      <span className="wb-finding-detail">
+                        {f.file ? `${f.file}${f.line ? `:${f.line}` : ''} — ` : ''}{f.detail}
+                      </span>
+                    </div>
+                  ))}
+                  {securityReport.findings.length > 20 && (
+                    <div className="wb-finding-row"><span className="wb-finding-detail">…and {securityReport.findings.length - 20} more</span></div>
+                  )}
+                </div>
+              )}
+              {securityReport && securityReport.findings.length === 0 && securityReport.scannedAt && (
+                <p className="wb-settings-desc">No known secrets or dangerous patterns found. Placeholder values are ignored.</p>
+              )}
+              <h2>AI Engine</h2>
+              <p className="wb-settings-desc">Token usage per agent role, and outputs sanitized for leaked secrets.</p>
+              <dl className="wb-about-grid">
+                <dt>Model calls</dt><dd>{engineStats?.totalCalls ?? 0}</dd>
+                <dt>Tokens in</dt><dd>{(engineStats?.tokensIn ?? 0).toLocaleString()}</dd>
+                <dt>Tokens out</dt><dd>{(engineStats?.tokensOut ?? 0).toLocaleString()}</dd>
+                <dt>Sanitized outputs</dt><dd>{engineStats?.sanitizedOutputs ?? 0}</dd>
+              </dl>
+              {engineStats && Object.keys(engineStats.byRole).length > 0 && (
+                <dl className="wb-about-grid">
+                  {Object.entries(engineStats.byRole).map(([role, usage]) => (
+                    <React.Fragment key={role}>
+                      <dt>{role}</dt>
+                      <dd>{usage.calls} call{usage.calls === 1 ? '' : 's'} · ↑{usage.tokensIn.toLocaleString()} ↓{usage.tokensOut.toLocaleString()}</dd>
+                    </React.Fragment>
+                  ))}
+                </dl>
+              )}
+              {securityAudit.length > 0 && (
+                <>
+                  <h2>Audit Log</h2>
+                  <div className="wb-findings-list">
+                    {securityAudit.slice(0, 10).map((event, i) => (
+                      <div key={i} className="wb-finding-row">
+                        <span className={`wb-severity-chip ${event.severity ? `is-${event.severity}` : 'is-info'}`}>{event.kind}</span>
+                        <span className="wb-finding-detail">{new Date(event.at).toLocaleTimeString()} — {event.detail}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           )}
 

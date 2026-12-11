@@ -19,6 +19,14 @@ const api = {
     ipcRenderer.on('update:status', handler);
     return () => ipcRenderer.removeListener('update:status', handler);
   },
+  securityScan: () => ipcRenderer.invoke('security-scan'),
+  securityReport: () => ipcRenderer.invoke('security-report'),
+  aiEngineStats: () => ipcRenderer.invoke('ai-engine-stats'),
+  onSecurityFindings: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('security:findings', handler);
+    return () => ipcRenderer.removeListener('security:findings', handler);
+  },
   createFile: (parentDir, name) => ipcRenderer.invoke('create-file', parentDir, name),
   createDirectory: (parentDir, name) => ipcRenderer.invoke('create-directory', parentDir, name),
   deleteEntry: (targetPath) => ipcRenderer.invoke('delete-entry', targetPath),

@@ -13,6 +13,8 @@ import { agentOrchestrator } from './agents/orchestrator.js';
 import { modelRouter } from './agents/modelRouter.js';
 import { memoryManager } from './agents/memoryManager.js';
 import { projectContext } from './projectContext.js';
+import { securityManager } from './securityManager.js';
+import { aiEngine } from './aiEngine.js';
 import { isRequiredUpdate, type VersionManifest } from './updatePolicy.js';
 import electronUpdater from 'electron-updater';
 const autoUpdater = electronUpdater.autoUpdater;
@@ -338,6 +340,22 @@ ipcMain.handle('install-update', () => {
   quitAndReinstall();
   return { success: true };
 });
+
+ipcMain.handle('security-scan', async () => {
+  const report = await securityManager.scanWorkspace();
+  return { success: true, report };
+});
+
+ipcMain.handle('security-report', () => ({
+  success: true,
+  report: securityManager.getReport(),
+  audit: securityManager.getAudit(),
+}));
+
+ipcMain.handle('ai-engine-stats', () => ({
+  success: true,
+  stats: aiEngine.getStats(),
+}));
 
 ipcMain.handle('get-update-info', () => ({
   success: true,
@@ -820,6 +838,11 @@ ipcMain.handle('save-file', async (_e, filePath: string, content: string) => {
     const relativePath = workspaceRoot && filePath.startsWith(workspaceRoot)
       ? path.relative(workspaceRoot, filePath) : filePath;
     projectContext.noteFileChanged(relativePath);
+    if (workspaceRoot && filePath.startsWith(workspaceRoot)) {
+      void securityManager.scanFile(filePath, relativePath).then((findings) => {
+        if (findings.length > 0) send('security:findings', { file: relativePath, findings });
+      });
+    }
     send('file-written', { relativePath, resolvedPath: filePath, content });
     return { success: true };
   } catch (error) {
@@ -844,6 +867,8 @@ ipcMain.handle('select-directory', async () => {
   workspaceRoot = selected;
   memoryManager.setWorkspace(selected);
   projectContext.setWorkspace(selected);
+  securityManager.setWorkspace(selected);
+  void securityManager.scanWorkspace();
   if (isNewRoot) startWatcher(selected);
   return { success: true, path: selected };
 });

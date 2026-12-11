@@ -42,6 +42,55 @@ interface CheckUpdateResult {
   error?: string;
 }
 
+type SecuritySeverity = 'critical' | 'high' | 'medium' | 'low';
+
+export interface SecurityFinding {
+  id: string;
+  severity: SecuritySeverity;
+  category: 'secret' | 'command';
+  file: string | null;
+  line: number | null;
+  detail: string;
+}
+
+export interface SecurityReport {
+  scannedAt: string | null;
+  filesScanned: number;
+  findings: SecurityFinding[];
+  counts: Record<SecuritySeverity, number>;
+}
+
+export interface AuditEvent {
+  at: string;
+  kind: string;
+  detail: string;
+  severity: SecuritySeverity | null;
+}
+
+export interface RoleUsage {
+  calls: number;
+  tokensIn: number;
+  tokensOut: number;
+}
+
+export interface AiEngineStats {
+  totalCalls: number;
+  tokensIn: number;
+  tokensOut: number;
+  sanitizedOutputs: number;
+  byRole: Record<string, RoleUsage>;
+  recent: { at: string; role: string; model: string; tokensIn: number; tokensOut: number; estimated: boolean }[];
+}
+
+interface SecurityReportResult extends SuccessResult {
+  report: SecurityReport;
+  audit: AuditEvent[];
+}
+
+interface AiEngineStatsResult extends SuccessResult {
+  stats: AiEngineStats;
+}
+
 interface DirEntry {
   name: string;
   path: string;
@@ -131,6 +180,10 @@ export interface ElectronAPI {
   installUpdate: () => Promise<SuccessResult | ErrorResult>;
   getUpdateInfo: () => Promise<UpdateInfoResult | ErrorResult>;
   onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
+  securityScan: () => Promise<{ success: boolean; report?: SecurityReport; error?: string }>;
+  securityReport: () => Promise<SecurityReportResult | ErrorResult>;
+  aiEngineStats: () => Promise<AiEngineStatsResult | ErrorResult>;
+  onSecurityFindings: (callback: (data: { file: string; findings: SecurityFinding[] }) => void) => () => void;
   createFile: (parentDir: string, name: string) => Promise<SuccessResult | ErrorResult>;
   createDirectory: (parentDir: string, name: string) => Promise<SuccessResult | ErrorResult>;
   deleteEntry: (targetPath: string) => Promise<SuccessResult | ErrorResult>;

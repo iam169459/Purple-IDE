@@ -3,6 +3,7 @@ import path from 'path';
 import { spawn } from 'child_process';
 import type { ToolCall } from './toolParser.js';
 import { applyUnifiedDiff } from './agents/patchEngine.js';
+import { securityManager } from './securityManager.js';
 
 export interface DiffLine {
   type: 'added' | 'removed' | 'context';
@@ -241,12 +242,22 @@ export async function executeTool(call: ToolCall, workspaceRoot: string): Promis
       diff = computeDiff(oldContent, content);
     }
 
+    const secretFindings = securityManager.scanContent(content, path.relative(workspaceRoot, resolvedPath));
+    const criticalSecrets = secretFindings.filter(f => f.severity === 'critical');
+    if (criticalSecrets.length > 0) {
+      return {
+        success: false,
+        error: `Blocked by security manager: write would embed ${criticalSecrets.length} credential(s) (${criticalSecrets[0].detail}). Use environment variables instead.`,
+      };
+    }
+
     const dir = path.dirname(resolvedPath);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
     await fs.promises.writeFile(resolvedPath, content, 'utf-8');
-    return { success: true, path: resolvedPath, diff, oldContent };
+    const warned = secretFindings.filter(f => f.severity !== 'critical');
+    return { success: true, path: resolvedPath, diff, oldContent, status: warned.length > 0 ? `security note: ${warned.length} possible credential assignment(s)` : undefined };
   }
 
   if (tool === 'read_file') {
@@ -381,7 +392,13 @@ export async function executeTool(call: ToolCall, workspaceRoot: string): Promis
   if (tool === 'run_code') {
     const command = args.command as string | undefined;
     if (!command) return { success: false, error: 'run_code missing "command"' };
-    return runCommand(command, workspaceRoot);
+    const verdict = securityManager.checkCommand(command);
+    if (!verdict.allowed) {
+      return { success: false, error: `run_code blocked by security manager — ${verdict.reason}` };
+    }
+    const result = await runCommand(command, workspaceRoot);
+    if (verdict.reason) result.status = verdict.reason;
+    return result;
   }
 
   if (tool === 'read_terminal') {
