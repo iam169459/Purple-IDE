@@ -20,7 +20,7 @@ A modern, lightweight IDE and multi-agent coding tool in one desktop app — bui
 | **Memory** | Per-project memories with manual add/remove and auto-capture, injected into every session |
 | **Skills** | Drop `.md` skill files into a folder and they become available to the agent |
 | **MCP server** | Optional Express MCP sidecar (`/health`, `/mcp/context`, `/mcp/query`) to feed external context into the IDE |
-| **Updates** | Tag-driven releases with policy-based normal and silent critical updates on macOS, Windows and Linux |
+| **Updates** | Built-in auto-updater: background downloads every 6h, in-app status-bar chip + Settings update controls, policy-driven critical installs |
 | **Themes** | Purple Dark, Dark Modern, Light Modern, High Contrast — all driven by a single token file |
 | **Design styles** | Modern (gradients + depth), Classic (flat, squared, minimal), Neon (cyan→fuchsia glow) — switchable in Settings without restarting |
 
@@ -224,11 +224,21 @@ Open via the gear in the status bar, the title bar, or the command palette.
 | **Appearance** | Theme (4), Design style (Modern / Classic / Neon), UI font size |
 | **Editor** | Font size, word wrap, minimap |
 | **AI** | Model picker, temperature, tools enabled |
-| **About** | App/Electron/Chrome/Node versions, platform |
+| **About** | App/Electron/Chrome/Node versions, platform, check for updates / restart to update |
 
 Settings persist to `localStorage` (`purple-settings-v2`).
 
 ---
+
+## Updates (built-in updater)
+
+Purple IDE ships a full auto-updater (electron-updater on a GitHub Releases feed):
+
+- **Automatic checks** on launch and every 6 hours afterwards; updates download in the background and install on quit by default
+- **In-app UI**: a status-bar chip appears while an update is available/downloading/ready (click it to open details), and `Settings → About` shows live status with **Check for Updates** and **Restart to Update** buttons
+- **Required (critical) updates** — flagged via `version.json` (`critical: true` or `minimumVersion`) — install automatically after a short countdown, held back while any editor has unsaved changes
+- **Works on macOS, Windows and Linux**; unsigned macOS builds install on quit instead of silently
+- The feed repository comes from `build.publish` in `package.json` (or the `PURPLE_UPDATE_REPO=owner/repo` override)
 
 ## Releasing an update
 
@@ -248,7 +258,7 @@ git push --follow-tags
 
 ### Update behavior
 
-Installed builds check for updates on launch and from **Help → Check for Updates…**
+Installed builds check for updates on launch, every 6 hours, from **Help → Check for Updates…**, the command palette (**Check for Updates**), and **Settings → About**.
 
 - **Normal update:** a dialog offers **Install Now** or **Later**; choosing Later installs it when the app quits.
 - **Critical update** (`critical: true` in `update-policy.json`, or a running version below `minimumVersion`): no prompt. It installs silently once no editor has unsaved changes (5-second grace period), or when the app quits otherwise.

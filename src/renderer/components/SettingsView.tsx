@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { UpdateInfoResult, UpdateStatus } from '../electron.d.ts';
 import { Codi, IconDashboard, IconFileType, IconSearch, IconSettings } from './codicons';
 
 export type ThemeId = 'purple-dark' | 'dark-modern' | 'light-modern' | 'high-contrast';
@@ -79,6 +80,9 @@ const SettingsView: React.FC<Props> = ({
   const [category, setCategory] = useState<SettingsCategory>(initialCategory);
   const [filter, setFilter] = useState('');
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfoResult | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { setCategory(initialCategory); }, [initialCategory]);
@@ -87,7 +91,44 @@ const SettingsView: React.FC<Props> = ({
     window.electronAPI.getAppInfo().then((info) => {
       if (info.success) setAppInfo(info as AppInfo);
     }).catch(() => {});
+    window.electronAPI.getUpdateInfo().then((info) => {
+      if (info.success) {
+        setUpdateInfo(info);
+        setUpdateStatus(info.status);
+      }
+    }).catch(() => {});
+    const unsubscribe = window.electronAPI.onUpdateStatus((status) => {
+      setUpdateStatus(status);
+      setUpdateChecking(false);
+    });
+    return unsubscribe;
   }, []);
+
+  const handleCheckForUpdate = useCallback(async () => {
+    setUpdateChecking(true);
+    try {
+      await window.electronAPI.checkForUpdate();
+    } catch {
+      setUpdateChecking(false);
+    }
+  }, []);
+
+  const updateStateLine = useMemo(() => {
+    if (!updateStatus || updateStatus.state === 'idle') {
+      return updateInfo?.enabled === false
+        ? 'Updates are available in installed builds only.'
+        : 'Automatic checks run every 6 hours when a release feed is configured.';
+    }
+    switch (updateStatus.state) {
+      case 'checking': return 'Checking for updates…';
+      case 'available': return `Version ${updateStatus.version ?? ''} is available · downloading in the background`;
+      case 'downloading': return `Downloading update${updateStatus.version ? ` ${updateStatus.version}` : ''}… ${updateStatus.percent ?? 0}%`;
+      case 'downloaded': return `Version ${updateStatus.version ?? ''} downloaded and ready to install`;
+      case 'up-to-date': return `You're up to date (${appInfo?.version ?? ''})`;
+      case 'error': return `Update check failed: ${updateStatus.error ?? 'unknown error'}`;
+      default: return '';
+    }
+  }, [updateStatus, updateInfo, appInfo]);
 
   const query = filter.trim().toLowerCase();
 
@@ -300,8 +341,29 @@ const SettingsView: React.FC<Props> = ({
                 <dt>Node.js</dt><dd>{appInfo?.node || '—'}</dd>
                 <dt>Platform</dt><dd>{appInfo?.platform || navigator.platform}</dd>
               </dl>
-              <div className="wb-about-actions">
-                <button type="button" className="wb-secondary-btn" onClick={() => void window.electronAPI.showAbout()}>Open System About Panel</button>
+              <div className="wb-update-row">
+                <div className="wb-update-text">
+                  <span className="wb-update-label">Updates</span>
+                  <span className={`wb-update-status${updateStatus?.state === 'downloaded' ? ' is-ready' : ''}`}>{updateStateLine}</span>
+                  {updateStatus?.notes && updateStatus.state === 'downloaded' && (
+                    <span className="wb-update-notes">{updateStatus.notes}</span>
+                  )}
+                </div>
+                <div className="wb-about-actions">
+                  {updateStatus?.state === 'downloaded' ? (
+                    <button type="button" className="wb-primary-btn" onClick={() => void window.electronAPI.installUpdate()}>Restart to Update</button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="wb-secondary-btn"
+                      disabled={updateChecking || updateStatus?.state === 'downloading'}
+                      onClick={() => void handleCheckForUpdate()}
+                    >
+                      {updateChecking ? 'Checking…' : 'Check for Updates'}
+                    </button>
+                  )}
+                  <button type="button" className="wb-secondary-btn" onClick={() => void window.electronAPI.showAbout()}>System About</button>
+                </div>
               </div>
               <p className="wb-settings-credit">Icons: Codicons by Microsoft, CC BY 4.0. Editor: Monaco (MIT). See THIRD_PARTY_NOTICES.</p>
             </div>

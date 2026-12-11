@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { UpdateStatus } from '../electron.d.ts';
 import TitleBar from './TitleBar';
 import ActivityBar, { type ActivityId } from './ActivityBar';
 import StatusBar from './StatusBar';
@@ -94,6 +95,14 @@ const WorkbenchShell: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('appearance');
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+
+  useEffect(() => {
+    window.electronAPI.getUpdateInfo?.().then((info) => {
+      if (info.success) setUpdateStatus(info.status);
+    }).catch(() => {});
+    return window.electronAPI.onUpdateStatus?.((status) => setUpdateStatus(status)) ?? undefined;
+  }, []);
 
   const editorRef = useRef<EditorHandle>(null);
 
@@ -191,6 +200,7 @@ const WorkbenchShell: React.FC = () => {
     'new-terminal': newTerminal,
     'run-file': () => { void runActiveFile(); },
     'open-settings': () => openSettings('appearance'),
+    'check-updates': () => openSettings('about'),
     'keyboard-shortcuts': () => setShortcutsOpen(true),
     'select-model': () => setModelPickerOpen(true),
     'go-back': goBack,
@@ -456,6 +466,16 @@ const WorkbenchShell: React.FC = () => {
         model={ai.model}
         ollamaState={ai.ollamaState}
         ollamaModelCount={ai.ollamaModels.length}
+        updateLabel={
+          updateStatus?.state === 'downloaded'
+            ? `Update ready${updateStatus.version ? ` · ${updateStatus.version}` : ''}`
+            : updateStatus?.state === 'downloading'
+              ? `Update ${updateStatus.percent ?? 0}%`
+              : updateStatus?.state === 'available'
+                ? 'Update downloading…'
+                : null
+        }
+        onOpenUpdates={() => openSettings('about')}
         onOpenSourceControl={() => showSideView('source-control')}
         onOpenProblems={() => layout.showPanel('problems')}
         onOpenAI={() => { if (!layout.aiVisible) layout.toggleAi(); }}

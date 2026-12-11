@@ -16,6 +16,32 @@ interface AppInfoResult extends SuccessResult {
 }
 interface ConfirmUnsavedResult extends SuccessResult { choice: 'save' | 'discard' | 'cancel'; }
 
+type UpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'error';
+
+export interface UpdateStatus {
+  state: UpdateState;
+  version: string | null;
+  percent: number | null;
+  required: boolean;
+  notes: string | null;
+  error: string | null;
+}
+
+export interface UpdateInfoResult extends SuccessResult {
+  version: string;
+  enabled: boolean;
+  repo: string | null;
+  required: boolean;
+  notes: string | null;
+  status: UpdateStatus;
+}
+
+interface CheckUpdateResult {
+  success: boolean;
+  version?: string | null;
+  error?: string;
+}
+
 interface DirEntry {
   name: string;
   path: string;
@@ -101,6 +127,10 @@ export interface ElectronAPI {
   reportDirtyState: (count: number) => void;
   getAppInfo: () => Promise<AppInfoResult>;
   showAbout: () => Promise<SuccessResult>;
+  checkForUpdate: () => Promise<CheckUpdateResult>;
+  installUpdate: () => Promise<SuccessResult | ErrorResult>;
+  getUpdateInfo: () => Promise<UpdateInfoResult | ErrorResult>;
+  onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
   createFile: (parentDir: string, name: string) => Promise<SuccessResult | ErrorResult>;
   createDirectory: (parentDir: string, name: string) => Promise<SuccessResult | ErrorResult>;
   deleteEntry: (targetPath: string) => Promise<SuccessResult | ErrorResult>;

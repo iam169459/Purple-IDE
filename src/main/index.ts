@@ -57,6 +57,26 @@ let dirtyEditorCount = 0;
 let dirtyWaitNotified = false;
 let criticalInstallTimer: ReturnType<typeof setTimeout> | null = null;
 
+const UPDATE_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+
+interface UpdateStatusPayload {
+  state: 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'error';
+  version: string | null;
+  percent: number | null;
+  required: boolean;
+  notes: string | null;
+  error: string | null;
+}
+
+let updateStatus: UpdateStatusPayload = {
+  state: 'idle', version: null, percent: null, required: false, notes: null, error: null,
+};
+
+function setUpdateStatus(patch: Partial<UpdateStatusPayload>) {
+  updateStatus = { ...updateStatus, ...patch };
+  send('update:status', updateStatus);
+}
+
 function resolveUpdateRepo(): UpdateRepo | null {
   const candidates: string[] = [];
   const fromEnv = (process.env.PURPLE_UPDATE_REPO || '').trim();
@@ -248,14 +268,23 @@ async function checkForUpdates(manual: boolean): Promise<{ success: boolean; ver
 
 autoUpdater.on('checking-for-update', () => {
   console.log('Checking for updates...');
+  setUpdateStatus({ state: 'checking', error: null });
 });
 
 autoUpdater.on('update-available', (info: { version?: string }) => {
   console.log('Update available:', info.version, pendingRequiredUpdate ? '(required)' : '');
+  setUpdateStatus({
+    state: 'available',
+    version: info.version ?? null,
+    percent: null,
+    required: pendingRequiredUpdate,
+    notes: pendingNotes,
+  });
 });
 
 autoUpdater.on('update-not-available', () => {
   console.log('No update available.');
+  setUpdateStatus({ state: 'up-to-date', percent: null, required: false });
   if (!manualUpdateCheck) return;
   manualUpdateCheck = false;
   void dialog.showMessageBox({
@@ -269,6 +298,7 @@ autoUpdater.on('update-not-available', () => {
 
 autoUpdater.on('download-progress', (progress: { percent?: number }) => {
   console.log(`Update download: ${Math.round(progress.percent ?? 0)}%`);
+  setUpdateStatus({ state: 'downloading', percent: Math.round(progress.percent ?? 0) });
 });
 
 autoUpdater.on('update-downloaded', (info: { version?: string }) => {
@@ -276,6 +306,7 @@ autoUpdater.on('update-downloaded', (info: { version?: string }) => {
   const wasManual = manualUpdateCheck;
   manualUpdateCheck = false;
   console.log('Update downloaded:', pendingVersion, pendingRequiredUpdate ? '(required)' : '');
+  setUpdateStatus({ state: 'downloaded', version: pendingVersion, percent: 100, required: pendingRequiredUpdate });
 
   if (pendingRequiredUpdate) {
     // No permission prompt for required releases; see scheduleCriticalInstall.
@@ -288,6 +319,7 @@ autoUpdater.on('update-downloaded', (info: { version?: string }) => {
 
 autoUpdater.on('error', (err: Error) => {
   console.error('Update error:', err.message);
+  setUpdateStatus({ state: 'error', error: err.message });
   if (!manualUpdateCheck) return;
   manualUpdateCheck = false;
   void dialog.showMessageBox({
@@ -314,6 +346,7 @@ ipcMain.handle('get-update-info', () => ({
   repo: updateRepo ? `${updateRepo.owner}/${updateRepo.repo}` : null,
   required: pendingRequiredUpdate,
   notes: pendingNotes,
+  status: updateStatus,
 }));
 
 let mainWindow: BrowserWindow | null = null;
@@ -1644,7 +1677,12 @@ app.whenReady().then(() => {
     version: process.versions.electron,
   });
   // Background check on launch; failures stay silent so offline users are unaffected.
-  if (updatesSupported()) void checkForUpdates(false);
+  if (updatesSupported()) {
+    void checkForUpdates(false);
+    setInterval(() => {
+      if (!checkInFlight) void checkForUpdates(false);
+    }, UPDATE_CHECK_INTERVAL_MS);
+  }
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
