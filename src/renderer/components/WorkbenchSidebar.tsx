@@ -1,10 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import FileExplorer from './FileExplorer';
 import SearchPanel from './SearchPanel';
 import SourceControl from './SourceControl';
 import { Codi } from './codicons';
 import { extractSymbols, symbolIcon } from '../symbols';
-import { TEAM_PRESETS } from '../orchestrator/presets';
+import { TEAM_PRESETS, type TeamPreset } from '../orchestrator/presets';
 
 export type SideViewId = 'explorer' | 'search' | 'source-control' | 'agents';
 
@@ -38,6 +38,7 @@ interface Props {
   onRefresh: () => void;
   onOpenAI: () => void;
   onError: (message: string) => void;
+  onLaunchTeam?: (goal: string, preset: TeamPreset | null) => void;
   onSourceStateChange: (state: { branch: string | null; changeCount: number }) => void;
 }
 
@@ -223,43 +224,126 @@ const ExplorerView: React.FC<Props> = ({
   );
 };
 
-const AgentsView: React.FC<{ onOpenAI: () => void }> = ({ onOpenAI }) => (
-  <div className="wb-agents-view">
-    <div className="wb-sidebar-viewheader">
-      <span className="wb-sidebar-viewtitle">Agents</span>
-      <span className="wb-sidebar-viewmeta">{TEAM_PRESETS.length} teams</span>
-    </div>
-    <div className="wb-sidebar-scroll">
-      <p className="wb-agents-intro">
-        Agent teams use the same local model and tools as AI Chat. Pick a team to see its roles.
-      </p>
-      {TEAM_PRESETS.map((preset) => (
-        <section key={preset.id} className="wb-agent-team">
-          <header>
-            <div>
-              <h3>{preset.name}</h3>
-              <p>{preset.description}</p>
-            </div>
-            <span className="wb-agent-count">{preset.agents.length}</span>
-          </header>
-          <div className="wb-agent-chips">
-            {preset.agents.map((agent) => (
-              <span key={`${preset.id}-${agent.role}`} className="wb-agent-chip" title={agent.role}>
-                <span className="wb-agent-emoji" aria-hidden="true">{agent.emoji}</span>
-                <span>{agent.name}</span>
-                <span className="wb-agent-role">{agent.role}</span>
+interface ResumableInfo {
+  goal: string;
+  total: number;
+  done: number;
+  failed: number;
+  savedAt: string;
+}
+
+const AgentsView: React.FC<{
+  rootFolder: string | null;
+  onOpenAI: () => void;
+  onError: (message: string) => void;
+  onLaunchTeam?: (goal: string, preset: TeamPreset | null) => void;
+}> = ({ rootFolder, onOpenAI, onError, onLaunchTeam }) => {
+  const [launchingPreset, setLaunchingPreset] = useState<string | null>(null);
+  const [goal, setGoal] = useState('');
+  const [resumeRun, setResumeRun] = useState<ResumableInfo | null>(null);
+
+  useEffect(() => {
+    if (!rootFolder) {
+      setResumeRun(null);
+      return;
+    }
+    window.electronAPI.agentResumeCheck(rootFolder).then((res) => {
+      setResumeRun(res.success ? res.run : null);
+    }).catch(() => {});
+  }, [rootFolder]);
+
+  const handleResume = useCallback(() => {
+    if (!rootFolder || !resumeRun) return;
+    window.electronAPI.agentResume(rootFolder).then((res) => {
+      if (res.success) {
+        setResumeRun(null);
+        onOpenAI();
+      } else {
+        onError(res.error || 'Could not resume the run');
+      }
+    }).catch((err) => onError(String(err)));
+  }, [rootFolder, resumeRun, onOpenAI, onError]);
+
+  const submitGoal = useCallback(() => {
+    if (!goal.trim()) return;
+    const preset = TEAM_PRESETS.find(p => p.id === launchingPreset) ?? null;
+    onLaunchTeam?.(goal.trim(), preset);
+    setLaunchingPreset(null);
+    setGoal('');
+    onOpenAI();
+  }, [goal, launchingPreset, onLaunchTeam, onOpenAI]);
+
+  return (
+    <div className="wb-agents-view">
+      <div className="wb-sidebar-viewheader">
+        <span className="wb-sidebar-viewtitle">Agents</span>
+        <span className="wb-sidebar-viewmeta">{TEAM_PRESETS.length} teams</span>
+      </div>
+      <div className="wb-sidebar-scroll">
+        {resumeRun && (
+          <div className="wb-resume-card">
+            <div className="wb-update-text">
+              <span className="wb-update-label">Interrupted run</span>
+              <span className="wb-update-status">
+                {resumeRun.done}/{resumeRun.total} tasks done — {resumeRun.goal.slice(0, 60)}{resumeRun.goal.length > 60 ? '…' : ''}
               </span>
-            ))}
+            </div>
+            <button type="button" className="wb-primary-btn" onClick={handleResume}>Resume</button>
           </div>
-        </section>
-      ))}
-      <button type="button" className="wb-secondary-btn wb-agents-open" onClick={onOpenAI}>
-        <Codi name="sparkle" size={14} />
-        Open AI Chat
-      </button>
+        )}
+        <p className="wb-agents-intro">
+          Agent teams plan a task DAG with the orchestrator and run it with real tools. Pick a team, describe the goal, and launch.
+        </p>
+        {TEAM_PRESETS.map((preset) => (
+          <section key={preset.id} className="wb-agent-team">
+            <header>
+              <div>
+                <h3>{preset.name}</h3>
+                <p>{preset.description}</p>
+              </div>
+              <span className="wb-agent-count">{preset.agents.length}</span>
+            </header>
+            <div className="wb-agent-chips">
+              {preset.agents.map((agent) => (
+                <span key={`${preset.id}-${agent.role}`} className="wb-agent-chip" title={agent.role}>
+                  <span className="wb-agent-emoji" aria-hidden="true">{agent.emoji}</span>
+                  <span>{agent.name}</span>
+                  <span className="wb-agent-role">{agent.role}</span>
+                </span>
+              ))}
+            </div>
+            {launchingPreset === preset.id ? (
+              <div className="wb-launch-row">
+                <input
+                  className="wb-launch-input"
+                  autoFocus
+                  placeholder={`Goal for the ${preset.name} team…`}
+                  value={goal}
+                  onChange={(e) => setGoal(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') submitGoal(); if (e.key === 'Escape') setLaunchingPreset(null); }}
+                />
+                <button type="button" className="wb-primary-btn" onClick={submitGoal}>Launch</button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="wb-secondary-btn wb-agents-open"
+                onClick={() => { setGoal(''); setLaunchingPreset(preset.id); }}
+              >
+                <Codi name="play" size={13} />
+                Launch team
+              </button>
+            )}
+          </section>
+        ))}
+        <button type="button" className="wb-secondary-btn wb-agents-open" onClick={onOpenAI}>
+          <Codi name="sparkle" size={14} />
+          Open AI Chat
+        </button>
+      </div>
     </div>
-  </div>
-);
+  );
+};
 
 const WorkbenchSidebar: React.FC<Props> = (props) => {
   const { view } = props;
@@ -295,7 +379,7 @@ const WorkbenchSidebar: React.FC<Props> = (props) => {
   }
 
   if (view === 'agents') {
-    return <AgentsView onOpenAI={props.onOpenAI} />;
+    return <AgentsView rootFolder={props.rootFolder} onOpenAI={props.onOpenAI} onError={props.onError} onLaunchTeam={props.onLaunchTeam} />;
   }
 
   return <ExplorerView {...props} />;

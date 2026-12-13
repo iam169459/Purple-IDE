@@ -1652,6 +1652,25 @@ ipcMain.handle('agent:stop', async () => {
 
 ipcMain.handle('agent:get-tasks', () => ({ success: true, tasks: agentOrchestrator.getTasks() }));
 
+ipcMain.handle('agent:resume-check', (_e, root: string) => {
+  return { success: true, run: agentOrchestrator.getResumableRun(root || workspaceRoot || '') };
+});
+
+ipcMain.handle('agent:resume', async (_e, root: string) => {
+  const result = await agentOrchestrator.resumeRun(root || workspaceRoot || '');
+  return result;
+});
+
+ipcMain.handle('security:set-policy', (_e, patch: { allowEnvRead?: boolean }) => {
+  securityManager.setPolicy(patch);
+  return { success: true, policy: securityManager.getPolicy() };
+});
+
+ipcMain.handle('security:get-policy', () => ({
+  success: true,
+  policy: securityManager.getPolicy(),
+}));
+
 ipcMain.handle('agent:set-key', async (_e, providerId: string, key: string) => {
   modelRouter.setKey(providerId, key);
   return { success: true };

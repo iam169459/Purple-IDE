@@ -1,6 +1,35 @@
 import { app, safeStorage, BrowserWindow } from 'electron';
 import path from 'path';
 import fs from 'fs';
+import type { NativeToolCall } from '../toolParser.js';
+import { toOpenAITools, toAnthropicTools } from '../toolParser.js';
+
+function parseOpenAIToolCalls(raw: any): NativeToolCall[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  const calls = raw
+    .filter((tc: any) => tc?.function?.name)
+    .map((tc: any) => ({
+      name: tc.function.name as string,
+      arguments: safeParseArgs(tc.function.arguments ?? '{}'),
+    }));
+  return calls.length ? calls : undefined;
+}
+
+function parseAnthropicContent(content: any): NativeToolCall[] | undefined {
+  if (!Array.isArray(content)) return undefined;
+  const calls = content
+    .filter((c: any) => c?.type === 'tool_use' && c?.name)
+    .map((c: any) => ({ name: c.name as string, arguments: (c.input ?? {}) as Record<string, unknown> }));
+  return calls.length ? calls : undefined;
+}
+
+function safeParseArgs(json: string): Record<string, unknown> {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return {};
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Types
@@ -34,6 +63,8 @@ export interface ChatOptions {
   maxTokens?: number;
   model?: string;
   signal?: AbortSignal;
+  /** Tool names exposed via the provider's native function-calling channel. */
+  tools?: string[];
 }
 
 export interface ChatResult {
@@ -41,6 +72,8 @@ export interface ChatResult {
   provider: string;
   model: string;
   usage?: { promptTokens?: number; completionTokens?: number };
+  /** Tool calls returned through the provider's native channel (if any). */
+  toolCalls?: NativeToolCall[];
 }
 
 export interface StreamCallbacks {
@@ -254,6 +287,7 @@ export class ModelRouter {
   }
 
   private buildBody(provider: ProviderConfig, messages: ChatMessage[], options: ChatOptions, stream: boolean) {
+    const tools = options.tools?.length ? options.tools : null;
     if (provider.type === 'anthropic') {
       const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
       const rest = messages
@@ -265,6 +299,7 @@ export class ModelRouter {
         temperature: options.temperature ?? 0.3,
         stream,
         ...(system ? { system } : {}),
+        ...(tools ? { tools: toAnthropicTools(tools) } : {}),
         messages: rest.length ? rest : [{ role: 'user', content: 'Hello' }],
       });
     }
@@ -274,6 +309,7 @@ export class ModelRouter {
       temperature: options.temperature ?? 0.3,
       max_tokens: options.maxTokens ?? 4096,
       stream,
+      ...(tools ? { tools: toOpenAITools(tools), tool_choice: 'auto' } : {}),
     });
   }
 
@@ -358,6 +394,7 @@ export class ModelRouter {
         content,
         provider: provider.id,
         model: data.model || provider.model,
+        toolCalls: parseAnthropicContent(data.content),
         usage: data.usage ? {
           promptTokens: data.usage.input_tokens,
           completionTokens: data.usage.output_tokens,
@@ -368,6 +405,7 @@ export class ModelRouter {
       content: data.choices?.[0]?.message?.content ?? '',
       provider: provider.id,
       model: data.model || provider.model,
+      toolCalls: parseOpenAIToolCalls(data.choices?.[0]?.message?.tool_calls),
       usage: data.usage ? {
         promptTokens: data.usage.prompt_tokens,
         completionTokens: data.usage.completion_tokens,
@@ -414,6 +452,9 @@ export class ModelRouter {
     const idleTimer = setTimeout(() => controller.abort(), STREAM_IDLE_TIMEOUT_MS);
 
     let full = '';
+    const nativeCalls = new Map<number, { name: string; json: string }>();
+    const anthropicTools = new Map<string, { name: string; json: string }>();
+    let anthropicBlockType: string | null = null;
     try {
       const res = await fetch(this.chatUrl(provider), {
         method: 'POST',
@@ -447,17 +488,50 @@ export class ModelRouter {
           if (payload === '[DONE]') continue;
           try {
             const json = JSON.parse(payload);
-            const delta: string = provider.type === 'anthropic'
-              ? (json.delta?.text ?? json.content_block?.text ?? '')
-              : (json.choices?.[0]?.delta?.content ?? '');
+            if (provider.type === 'anthropic') {
+              if (json.type === 'content_block_start' && json.content_block?.type === 'tool_use') {
+                anthropicBlockType = 'tool_use';
+                anthropicTools.set(json.content_block.id, { name: json.content_block.name, json: '' });
+                continue;
+              }
+              if (json.type === 'content_block_delta' && json.delta?.text) {
+                full += json.delta.text;
+                callbacks.onDelta?.(json.delta.text, full);
+                continue;
+              }
+              if (json.type === 'content_block_delta' && anthropicBlockType === 'tool_use' && json.delta?.partial_json) {
+                const current = [...anthropicTools.values()].pop();
+                if (current) current.json += json.delta.partial_json;
+                continue;
+              }
+              if (json.type === 'content_block_stop') anthropicBlockType = null;
+              continue;
+            }
+            const delta: string = json.choices?.[0]?.delta?.content ?? '';
             if (delta) {
               full += delta;
               callbacks.onDelta?.(delta, full);
             }
+            const tcDelta = json.choices?.[0]?.delta?.tool_calls;
+            if (Array.isArray(tcDelta)) {
+              for (const tc of tcDelta) {
+                const idx = typeof tc.index === 'number' ? tc.index : 0;
+                const entry = nativeCalls.get(idx) ?? { name: '', json: '' };
+                if (tc.function?.name) entry.name += tc.function.name;
+                if (tc.function?.arguments) entry.json += tc.function.arguments;
+                nativeCalls.set(idx, entry);
+              }
+            }
           } catch {}
         }
       }
-      return { content: full, provider: provider.id, model: provider.model };
+      const toolCalls = [
+        ...[...nativeCalls.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v),
+        ...[...anthropicTools.values()],
+      ]
+        .filter(v => v.name)
+        .map(v => ({ name: v.name, arguments: safeParseArgs(v.json) }));
+      return { content: full, provider: provider.id, model: provider.model, toolCalls: toolCalls.length ? toolCalls : undefined };
     } finally {
       clearTimeout(idleTimer);
       options.signal?.removeEventListener('abort', onOuterAbort);

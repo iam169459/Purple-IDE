@@ -42,9 +42,14 @@ export interface CommandVerdict {
 
 export interface AuditEvent {
   at: string;
-  kind: 'scan' | 'finding' | 'blocked-command' | 'warned-command' | 'blocked-write';
+  kind: 'scan' | 'finding' | 'blocked-command' | 'warned-command' | 'blocked-write' | 'blocked-read';
   detail: string;
   severity: Severity | null;
+}
+
+export interface SecurityPolicy {
+  /** Allow AI tools to read .env-style secret files. Default: false. */
+  allowEnvRead: boolean;
 }
 
 const MAX_FILES = 2000;
@@ -109,8 +114,15 @@ function redact(sample: string): string {
   return `${trimmed.slice(0, 4)}…${trimmed.slice(-3)}`;
 }
 
+/**
+ * Files that hold secrets by nature. AI tools cannot read them unless the
+ * user explicitly enables it in Settings → Security, and can never write them.
+ */
+const PROTECTED_FILE_RE = /(?:^|\/)(?:\.env(?:\..+)?|\.git-credentials|\.npmrc|\.netrc|id_rsa(?:\..+)?|id_ed25519(?:\..+)?|credentials\.json)$|\.(?:pem|key|p12|pfx|keystore|jks)$/i;
+
 export class SecurityManager {
   private workspaceRoot: string | null = null;
+  private policy: SecurityPolicy = { allowEnvRead: false };
   private lastReport: SecurityReport = {
     scannedAt: null, filesScanned: 0,
     findings: [],
@@ -120,10 +132,53 @@ export class SecurityManager {
 
   setWorkspace(root: string) {
     this.workspaceRoot = root;
+    this.loadPolicy(root);
   }
 
   getWorkspaceRoot(): string | null {
     return this.workspaceRoot;
+  }
+
+  setPolicy(patch: Partial<SecurityPolicy>) {
+    this.policy = { ...this.policy, ...patch };
+    this.persistPolicy();
+  }
+
+  private policyPath(root: string): string {
+    return path.join(root, '.purple', 'security-policy.json');
+  }
+
+  private loadPolicy(root: string) {
+    this.policy = { allowEnvRead: false };
+    try {
+      const raw = fs.readFileSync(this.policyPath(root), 'utf8');
+      const parsed = JSON.parse(raw) as Partial<SecurityPolicy>;
+      if (typeof parsed.allowEnvRead === 'boolean') {
+        this.policy = { allowEnvRead: parsed.allowEnvRead };
+      }
+    } catch {
+      // No saved policy; defaults apply.
+    }
+  }
+
+  private persistPolicy() {
+    if (!this.workspaceRoot) return;
+    try {
+      const dir = path.join(this.workspaceRoot, '.purple');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(this.policyPath(this.workspaceRoot), JSON.stringify(this.policy, null, 2) + '\n', 'utf8');
+    } catch {
+      // Persistence is best-effort; the in-memory policy still applies.
+    }
+  }
+
+  getPolicy(): SecurityPolicy {
+    return { ...this.policy };
+  }
+
+  /** True when the path points at a secret-bearing file (.env, keys, …). */
+  isProtectedFile(relPath: string): boolean {
+    return PROTECTED_FILE_RE.test(relPath.replace(/\\+/g, '/'));
   }
 
   getReport(): SecurityReport {
@@ -238,6 +293,14 @@ export class SecurityManager {
       return { allowed, severity: rule.severity, reason: allowed ? `Flagged: ${rule.reason}` : `Blocked: ${rule.reason}` };
     }
     return { allowed: true, severity: null, reason: null };
+  }
+
+  logBlockedRead(relPath: string) {
+    this.log('blocked-read', relPath, 'high');
+  }
+
+  logBlockedWrite(relPath: string) {
+    this.log('blocked-write', relPath, 'high');
   }
 
   /** Compact summary injected into agent prompts. */

@@ -3326,6 +3326,41 @@
   margin: 8px 0 12px;
 }
 
+.wb-resume-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--wb-accent-soft);
+  border-radius: var(--radius-card);
+  background: var(--wb-card-bg);
+  margin: 0 0 12px;
+}
+
+.wb-launch-row {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.wb-launch-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--wb-border);
+  border-radius: var(--radius-control);
+  background: var(--wb-input);
+  color: var(--wb-text);
+  font-size: 12px;
+}
+
+.wb-launch-input:focus {
+  outline: none;
+  border-color: var(--wb-accent);
+}
+
 .wb-severity-row {
   display: flex;
   gap: 8px;

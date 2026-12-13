@@ -183,6 +183,10 @@ export interface ElectronAPI {
   securityScan: () => Promise<{ success: boolean; report?: SecurityReport; error?: string }>;
   securityReport: () => Promise<SecurityReportResult | ErrorResult>;
   aiEngineStats: () => Promise<AiEngineStatsResult | ErrorResult>;
+  setSecurityPolicy: (patch: { allowEnvRead?: boolean }) => Promise<SuccessResult | ErrorResult>;
+  getSecurityPolicy: () => Promise<{ success: true; policy: { allowEnvRead: boolean } } | ErrorResult>;
+  agentResumeCheck: (root: string) => Promise<{ success: true; run: { goal: string; total: number; done: number; failed: number; savedAt: string } | null }>;
+  agentResume: (root: string) => Promise<SuccessResult | ErrorResult>;
   onSecurityFindings: (callback: (data: { file: string; findings: SecurityFinding[] }) => void) => () => void;
   createFile: (parentDir: string, name: string) => Promise<SuccessResult | ErrorResult>;
   createDirectory: (parentDir: string, name: string) => Promise<SuccessResult | ErrorResult>;

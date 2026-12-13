@@ -56,6 +56,23 @@ export interface OrchestratorStatus {
   activeAgent: AgentRole | null;
 }
 
+interface PersistedRun {
+  goal: string;
+  mode: AgentMode;
+  tasks: Task[];
+  savedAt: string;
+}
+
+export interface ResumableRunSummary {
+  goal: string;
+  total: number;
+  done: number;
+  failed: number;
+  savedAt: string;
+}
+
+const RUN_CHECKPOINT_DEBOUNCE_MS = 1500;
+
 const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'apply_patch', 'delete_file']);
 const MAX_TOOL_ITERATIONS = 8;
 const APPROVAL_TIMEOUT_MS = 120_000;
@@ -81,6 +98,88 @@ export class AgentOrchestrator {
   private pendingApprovals = new Map<string, (approved: boolean) => void>();
   private lastThoughtEmit = 0;
   private workspaceRoot: string | null = null;
+  private goal = '';
+  private checkpointTimer: ReturnType<typeof setTimeout> | null = null;
+
+  // ----------------------------- Run persistence ---------------------------
+
+  private runFilePath(): string | null {
+    return this.workspaceRoot ? path.join(this.workspaceRoot, '.purple', 'run.json') : null;
+  }
+
+  private snapshot(): PersistedRun {
+    return {
+      goal: this.goal,
+      mode: this.mode,
+      tasks: this.tasks.map(t => ({
+        ...t,
+        status: t.status === 'running' ? ('pending' as TaskStatus) : t.status,
+      })),
+      savedAt: new Date().toISOString(),
+    };
+  }
+
+  /** Debounced checkpoint after every plan/task update so runs survive restarts. */
+  private scheduleCheckpoint() {
+    const file = this.runFilePath();
+    if (!file) return;
+    if (this.checkpointTimer) clearTimeout(this.checkpointTimer);
+    this.checkpointTimer = setTimeout(() => {
+      this.checkpointTimer = null;
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify(this.snapshot(), null, 2), 'utf-8');
+      } catch {}
+    }, RUN_CHECKPOINT_DEBOUNCE_MS);
+  }
+
+  private clearCheckpoint() {
+    const file = this.runFilePath();
+    if (this.checkpointTimer) { clearTimeout(this.checkpointTimer); this.checkpointTimer = null; }
+    try { if (file && fs.existsSync(file)) fs.unlinkSync(file); } catch {}
+  }
+
+  getResumableRun(root: string): ResumableRunSummary | null {
+    try {
+      const file = path.join(root, '.purple', 'run.json');
+      if (!fs.existsSync(file)) return null;
+      const run = JSON.parse(fs.readFileSync(file, 'utf-8')) as PersistedRun;
+      if (!run || !Array.isArray(run.tasks) || run.tasks.length === 0 || typeof run.goal !== 'string') return null;
+      const done = run.tasks.filter(t => t.status === 'done').length;
+      const failed = run.tasks.filter(t => t.status === 'failed').length;
+      if (done + failed >= run.tasks.length) return null;
+      return { goal: run.goal, total: run.tasks.length, done, failed, savedAt: run.savedAt };
+    } catch {
+      return null;
+    }
+  }
+
+  async resumeRun(root: string): Promise<{ success: boolean; error?: string }> {
+    if (this.running) return { success: false, error: 'A run is already in progress' };
+    try {
+      const file = path.join(root, '.purple', 'run.json');
+      const run = JSON.parse(fs.readFileSync(file, 'utf-8')) as PersistedRun;
+      if (!run || !Array.isArray(run.tasks) || run.tasks.length === 0) {
+        return { success: false, error: 'No resumable run found' };
+      }
+      this.workspaceRoot = root;
+      this.goal = run.goal;
+      this.mode = run.mode ?? 'vibe';
+      this.tasks = run.tasks.map(t => ({
+        ...t,
+        status: t.status === 'running' || !VALID_ROLES.has(t.role) ? ('pending' as TaskStatus) : t.status,
+        role: (VALID_ROLES.has(t.role) ? t.role : 'backend') as AgentRole,
+      }));
+      memoryManager.setWorkspace(root);
+      projectContext.setWorkspace(root);
+      securityManager.setWorkspace(root);
+      this.emit('agent:task-start', { phase: 'planned', tasks: this.tasks, resumed: true });
+      void this.execute();
+      return { success: true };
+    } catch (error) {
+      return { success: false, error: (error as Error).message };
+    }
+  }
 
   setMainWindow(win: BrowserWindow) {
     this.mainWindow = win;
@@ -149,6 +248,7 @@ export class AgentOrchestrator {
   async plan(goal: string, workspaceRoot: string): Promise<Task[]> {
     memoryManager.setWorkspace(workspaceRoot);
     this.workspaceRoot = workspaceRoot;
+    this.goal = goal;
     projectContext.setWorkspace(workspaceRoot);
     securityManager.setWorkspace(workspaceRoot);
     const memoryContext = memoryManager.getContextForPrompt(4000);
@@ -185,6 +285,7 @@ export class AgentOrchestrator {
     memoryManager.updateTaskQueue(tasks);
     memoryManager.recordArchitectureFromPlan(goal, tasks);
     projectContext.notePlan(goal, tasks.length);
+    this.scheduleCheckpoint();
     this.emit('agent:task-start', { phase: 'planned', tasks });
     return tasks;
   }
@@ -249,6 +350,9 @@ export class AgentOrchestrator {
         this.running = false;
         this.activeAgent = null;
         memoryManager.updateTaskQueue(this.tasks);
+        const allSettled = this.tasks.every(t => t.status === 'done' || t.status === 'failed');
+        if (allSettled && this.tasks.every(t => t.status === 'done')) this.clearCheckpoint();
+        else this.scheduleCheckpoint();
         this.emit('agent:complete', { tasks: this.tasks });
       }
     }
@@ -277,6 +381,7 @@ export class AgentOrchestrator {
           temperature: task.role === 'planner' ? 0.2 : 0.3,
           maxTokens: 4096,
           signal: this.abortController?.signal,
+          tools: role.tools,
         }, {
           onDelta: (_d, full) => this.thoughtDelta(task.role, full),
         });
@@ -286,11 +391,18 @@ export class AgentOrchestrator {
         history.push({ role: 'assistant', content: sanitized.text });
         this.emit('agent:thought-stream', { agent: task.role, thought: sanitized.text.slice(0, 2000), final: true, iteration });
 
+        // Prefer provider-native tool calls; fall back to text-embedded JSON.
+        const nativeCalls: ToolCall[] = (response.toolCalls ?? []).map(tc => ({
+          tool: tc.name,
+          arguments: tc.arguments,
+        })).filter(tc => role.tools.includes(tc.tool));
         // apply_patch embedded as a ```diff block without JSON wrapper
-        const embedded = this.tryEmbeddedPatch(sanitized.text);
+        const embedded = nativeCalls.length ? null : this.tryEmbeddedPatch(sanitized.text);
+        const parsedCalls = nativeCalls.length ? nativeCalls : extractToolCalls(sanitized.text);
+        const allowed = new Set(role.tools);
         const toolCalls: ToolCall[] = embedded
-          ? [embedded, ...extractToolCalls(sanitized.text).filter(c => c.tool !== 'apply_patch')]
-          : extractToolCalls(sanitized.text);
+          ? [embedded, ...parsedCalls.filter(c => c.tool !== 'apply_patch' && allowed.has(c.tool))]
+          : parsedCalls.filter(c => allowed.has(c.tool));
 
         if (toolCalls.length === 0) {
           task.summary = sanitized.text.slice(0, 2000);
@@ -326,6 +438,7 @@ export class AgentOrchestrator {
 
     memoryManager.updateTaskQueue(this.tasks);
     projectContext.noteTask(task.role, task.description, task.status, task.summary);
+    this.scheduleCheckpoint();
     this.emit('agent:task-update', { task });
 
     if (task.status === 'failed' && task.role !== 'debugger') {

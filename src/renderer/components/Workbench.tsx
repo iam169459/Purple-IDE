@@ -352,6 +352,26 @@ const WorkbenchShell: React.FC = () => {
               onRefresh={workspace.refreshTree}
               onOpenAI={() => { if (!layout.aiVisible) layout.toggleAi(); }}
               onError={output.log}
+              onLaunchTeam={(goal, preset) => {
+                if (!layout.aiVisible) layout.toggleAi();
+                if (!rootFolder) {
+                  output.log('Open a folder first, then launch a team.');
+                  return;
+                }
+                const fullGoal = preset ? `[${preset.name}] ${goal}` : goal;
+                void window.electronAPI.agentPlan(fullGoal, rootFolder)
+                  .then((res) => {
+                    if (!res.success) {
+                      output.log(`Team launch failed: ${res.error}`);
+                      return undefined;
+                    }
+                    return window.electronAPI.agentExecute();
+                  })
+                  .then((exec) => {
+                    if (exec && !exec.success) output.log(`Team execution failed: ${exec.error}`);
+                  })
+                  .catch((err) => output.log(`Team launch failed: ${String(err)}`));
+              }}
               onSourceStateChange={workspace.applyGitState}
             />
           </aside>

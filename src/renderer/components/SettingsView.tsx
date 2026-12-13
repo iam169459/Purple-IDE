@@ -87,6 +87,7 @@ const SettingsView: React.FC<Props> = ({
   const [securityReport, setSecurityReport] = useState<SecurityReport | null>(null);
   const [securityAudit, setSecurityAudit] = useState<AuditEvent[]>([]);
   const [securityScanning, setSecurityScanning] = useState(false);
+  const [allowEnvRead, setAllowEnvRead] = useState(false);
   const [engineStats, setEngineStats] = useState<AiEngineStats | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -106,6 +107,9 @@ const SettingsView: React.FC<Props> = ({
       setUpdateStatus(status);
       setUpdateChecking(false);
     });
+    window.electronAPI.getSecurityPolicy().then((res) => {
+      if (res.success) setAllowEnvRead(res.policy.allowEnvRead);
+    }).catch(() => {});
     window.electronAPI.securityReport().then((res) => {
       if (res.success) {
         setSecurityReport(res.report);
@@ -116,6 +120,11 @@ const SettingsView: React.FC<Props> = ({
       if (res.success) setEngineStats(res.stats);
     }).catch(() => {});
     return unsubscribe;
+  }, []);
+
+  const handleToggleEnvRead = useCallback((next: boolean) => {
+    setAllowEnvRead(next);
+    void window.electronAPI.setSecurityPolicy({ allowEnvRead: next });
   }, []);
 
   const handleSecurityScan = useCallback(async () => {
@@ -376,6 +385,19 @@ const SettingsView: React.FC<Props> = ({
                     {securityScanning ? 'Scanning…' : 'Scan Workspace'}
                   </button>
                 </div>
+              </div>
+              <div className="wb-security-scanrow">
+                <div className="wb-update-text">
+                  <span className="wb-update-label">Protected files</span>
+                  <span className="wb-update-status">
+                    .env, key files and credential stores are hidden from AI tools. Writes are always blocked.
+                  </span>
+                </div>
+                <Toggle
+                  on={allowEnvRead}
+                  label="Allow AI to read .env files"
+                  onClick={() => handleToggleEnvRead(!allowEnvRead)}
+                />
               </div>
               {securityReport && (
                 <div className="wb-severity-row">

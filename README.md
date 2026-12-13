@@ -14,10 +14,10 @@ A modern, lightweight IDE and multi-agent coding tool in one desktop app — bui
 | **Workbench** | File explorer, global search, source control (Git), quick open (`Ctrl/Cmd+P`), command palette (`Ctrl/Cmd+Shift+P`), dockable bottom panel (Problems / Output / Terminal / Changes) |
 | **Terminal** | Real PTY terminal (xterm + node-pty), multiple terminals, code runner for C/C++/Python/JS/TS/Go/Rust/Ruby/Shell/Java |
 | **AI chat** | Streaming chat with tool use, diff-based edits, approval gates, vibe mode, inline chat |
-| **Agent teams** | Orchestrated sub-agent swarms with 11 roles: planner, architect, frontend, backend, database, debugger, tester, reviewer, security, devops, docs — plus 7 ready-made team presets |
-| **Model router** | One interface across 13 providers: Gemini, Groq, OpenRouter, Ollama, OpenAI, Anthropic (Claude), Mistral, DeepSeek, Together, xAI, LM Studio, llama.cpp, vLLM — with automatic failover down the chain |
+| **Agent teams** | Orchestrated sub-agent swarms with 11 roles: planner, architect, frontend, backend, database, debugger, tester, reviewer, security, devops, docs — plus 7 ready-made team presets, native model tool-calling, and crash-resumable runs |
+| **Model router** | One interface across 13 providers: Gemini, Groq, OpenRouter, Ollama, OpenAI, Anthropic (Claude), Mistral, DeepSeek, Together, xAI, LM Studio, llama.cpp, vLLM — with automatic failover down the chain and native tool-calling for OpenAI- and Anthropic-protocol providers |
 | **purple.md context** | A hidden `.purple/purple.md` file is created in every opened project: full structure, detected stack, key files, and a rolling activity log. Every sub-agent reads it before planning or editing, and the IDE refreshes it automatically after every task and file change |
-| **Security manager** | Workspace secret scanning (cloud keys, tokens, private keys, hardcoded passwords — with placeholder filtering), dangerous-command blocking for AI-run shell commands, secret redaction of model output, and a security audit log |
+| **Security manager** | Workspace secret scanning (cloud keys, tokens, private keys, hardcoded passwords — with placeholder filtering), dangerous-command blocking for AI-run shell commands, secret redaction of model output, `.env`/key-file protection, and a security audit log |
 | **AI engine** | Central runtime that assembles one canonical context (project structure + memory + security guard rails) for every role, sanitizes responses, and keeps a per-role token ledger visible in Settings |
 | **Memory** | Per-project memories with manual add/remove and auto-capture, injected into every session |
 | **Skills** | Drop `.md` skill files into a folder and they become available to the agent |
@@ -94,6 +94,28 @@ Teams live in the **Agents** side view. Each preset bundles role-specialized sub
 
 Modes change how the swarm behaves: **vibe** (autonomous), **plan**, **ask**, **edit**, **review**, **debug**. The orchestrator routes each task to the right role, streams per-agent thoughts into the chat, and every file-changing tool call passes an approval gate before it touches disk. Failed tasks automatically re-route to the debugger role.
 
+**Launching a team:** open the Agents view, pick a preset, hit *Launch team*, type your goal, and press Enter (or use the palette's *Agents* commands). The orchestrator plans a task DAG and starts executing immediately; progress streams into the AI chat.
+
+#### Native tool calling
+
+Providers that support function calling natively (OpenAI protocol, Anthropic Messages protocol) receive all 21 agent tools as real JSON-schema tool definitions instead of parsing them out of free text:
+
+- **OpenAI-compatible providers** get `tools: [{ type: 'function', function: { name, description, parameters } }]` with `tool_choice: 'auto'`; streamed `delta.tool_calls` chunks are accumulated into complete calls.
+- **Anthropic** gets `tools: [{ name, description, input_schema }]`; streamed `tool_use` blocks and `input_json_delta` fragments are assembled into complete calls.
+- The orchestrator prefers native `toolCalls` from the response and falls back to text parsing for providers without the feature (Gemini, some local servers), so no capability is lost either way.
+- Native calls are filtered through each role's tool allowlist, keeping read-only roles read-only regardless of what the model emits.
+
+This makes agent runs dramatically more reliable on structured tool use — no more malformed JSON blocks or missed tool calls from strong function-calling models.
+
+#### Resumable runs
+
+Every agent run checkpoints itself into `.purple/run.json` (debounced, ~1.5 s after plan or task-state changes):
+
+- The goal, mode, and full task list with statuses are saved; tasks that were mid-flight when the app closed are restored as `pending`.
+- If the IDE exits during a run, reopening the project shows a **Resume** card in the Agents view with the goal and progress (`2/5 tasks done`); one click replays the same run with project context and memory intact.
+- Runs whose tasks are all finished (done or failed) are cleared automatically — the checkpoint only ever describes something actually resumable.
+- Invalid or missing roles in a restored checkpoint are coerced to `backend` so a run can always continue.
+
 ### Security manager
 
 `src/main/securityManager.ts` guards both the IDE and the agents:
@@ -101,6 +123,7 @@ Modes change how the swarm behaves: **vibe** (autonomous), **plan**, **ask**, **
 - **Secret scanning** — the workspace is scanned when a folder opens and on demand (`Settings → Security → Scan Workspace`, or the command palette's *Security: Scan Workspace*). Detects AWS/OpenAI/Anthropic/Google/Slack/GitHub credentials, private key blocks, JWTs and hardcoded `password = "…"`-style assignments; placeholder values (`your-…`, `<…>`, `${…}`, test fixtures) are ignored. Saving a file re-scans it in the background.
 - **Command guard** — shell commands issued by AI tools (`run_code`) pass a verdict check: destructive commands (`rm -rf /`, `mkfs`, `dd of=/dev/…`, fork bombs, shutdown) and privilege escalation (`sudo`, piped remote scripts) are blocked outright; risky-but-legitimate ones (`git push --force`, `npm publish`) run with a warning. Everything lands in the audit log.
 - **Write guard** — an AI tool cannot write a file containing critical credentials; the write is refused with an explanation pointing to environment variables.
+- **Protected files** — `.env` (and variants), `.git-credentials`, `.npmrc`, `.netrc`, `id_rsa`/`id_ed25519`, `credentials.json`, and `*.pem`/`*.key`/`*.p12`/`*.pfx`/`*.keystore`/`*.jks` files are invisible to agent tools by default: `read_file` is refused, `write_file`/`edit_file`/`apply_patch`/`delete_file` are always refused (even with read access), and workspace search skips them. Reads can be selectively enabled with the *Allow AI to read .env files* toggle in `Settings → Security`; the choice persists per-project in `.purple/security-policy.json`.
 - **Audit log** — last 100 security events, visible in `Settings → Security`.
 
 ### AI engine

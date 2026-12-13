@@ -22,6 +22,10 @@ const api = {
   securityScan: () => ipcRenderer.invoke('security-scan'),
   securityReport: () => ipcRenderer.invoke('security-report'),
   aiEngineStats: () => ipcRenderer.invoke('ai-engine-stats'),
+  setSecurityPolicy: (patch) => ipcRenderer.invoke('security:set-policy', patch),
+  getSecurityPolicy: () => ipcRenderer.invoke('security:get-policy'),
+  agentResumeCheck: (root) => ipcRenderer.invoke('agent:resume-check', root),
+  agentResume: (root) => ipcRenderer.invoke('agent:resume', root),
   onSecurityFindings: (callback) => {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('security:findings', handler);
