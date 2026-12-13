@@ -119,3 +119,4 @@ export const IconCode = icon('code');
 export const IconBook = icon('book');
 export const IconKeyboard = icon('keyboard');
 export const IconFiles = icon('files');
+export const IconShield = icon('shield');

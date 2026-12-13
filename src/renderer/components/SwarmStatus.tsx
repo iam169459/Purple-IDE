@@ -29,10 +29,18 @@ const ROLE_LABEL: Record<Role, string> = {
   debugger: 'Debug',
 };
 
+interface RunUsageLite {
+  calls: number;
+  tokensIn: number;
+  tokensOut: number;
+  budget: number;
+}
+
 const SwarmStatus: React.FC<Props> = ({ onOpenSwarm }) => {
   const [tasks, setTasks] = useState<TaskLite[]>([]);
   const [running, setRunning] = useState(false);
   const [activeAgent, setActiveAgent] = useState<string | null>(null);
+  const [usage, setUsage] = useState<RunUsageLite | null>(null);
 
   const mergeTasks = (incoming?: TaskLite[]) => {
     if (!incoming) return;
@@ -60,10 +68,12 @@ const SwarmStatus: React.FC<Props> = ({ onOpenSwarm }) => {
         mergeTasks(data.task ? [data.task] : data.tasks);
         if (data.task?.status === 'running') { setRunning(true); setActiveAgent(data.task.role); }
         if (data.phase === 'planning') { setRunning(true); setActiveAgent('planner'); }
+        if (data.usage) setUsage(data.usage);
       }),
       api.onAgentTaskUpdate?.((data: any) => {
         mergeTasks(data.task ? [data.task] : []);
         setActiveAgent(null);
+        if (data.usage) setUsage(data.usage);
       }),
       api.onAgentComplete?.(() => {
         setRunning(false);
@@ -113,6 +123,14 @@ const SwarmStatus: React.FC<Props> = ({ onOpenSwarm }) => {
         );
       })}
       {total > 0 && <span className="am-strip-count">{done}/{total}</span>}
+      {usage && usage.tokensIn + usage.tokensOut > 0 && (
+        <span
+          className="am-strip-usage"
+          title={`Run usage: ${usage.tokensIn.toLocaleString()} in / ${usage.tokensOut.toLocaleString()} out across ${usage.calls} calls${usage.budget ? ` of ${usage.budget.toLocaleString()} budget` : ''}`}
+        >
+          🔥 {((usage.tokensIn + usage.tokensOut) / 1000).toFixed(1)}k{usage.budget ? ` / ${Math.round(usage.budget / 1000)}k` : ''} tok
+        </span>
+      )}
       {running && (
         <button className="am-strip-stop" onClick={handleStop} title="Stop swarm">■</button>
       )}

@@ -11,6 +11,35 @@ const api = {
   reportDirtyState: (count) => ipcRenderer.send('app:dirty-state', count),
   getAppInfo: () => ipcRenderer.invoke('get-app-info'),
   showAbout: () => ipcRenderer.invoke('show-about'),
+  checkForUpdate: () => ipcRenderer.invoke('check-for-update'),
+  installUpdate: () => ipcRenderer.invoke('install-update'),
+  getUpdateInfo: () => ipcRenderer.invoke('get-update-info'),
+  onUpdateStatus: (callback) => {
+    const handler = (_event, status) => callback(status);
+    ipcRenderer.on('update:status', handler);
+    return () => ipcRenderer.removeListener('update:status', handler);
+  },
+  securityScan: () => ipcRenderer.invoke('security-scan'),
+  securityReport: () => ipcRenderer.invoke('security-report'),
+  aiEngineStats: () => ipcRenderer.invoke('ai-engine-stats'),
+  setSecurityPolicy: (patch) => ipcRenderer.invoke('security:set-policy', patch),
+  getSecurityPolicy: () => ipcRenderer.invoke('security:get-policy'),
+  agentResumeCheck: (root) => ipcRenderer.invoke('agent:resume-check', root),
+  agentResume: (root) => ipcRenderer.invoke('agent:resume', root),
+  agentEstimate: (goal, root) => ipcRenderer.invoke('agent:estimate', goal, root),
+  agentSetBudget: (maxTokens) => ipcRenderer.invoke('agent:set-budget', maxTokens),
+  skillsList: () => ipcRenderer.invoke('skills:list'),
+  skillsReload: () => ipcRenderer.invoke('skills:reload'),
+  onAgentReviewPass: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('agent:review-pass', handler);
+    return () => ipcRenderer.removeListener('agent:review-pass', handler);
+  },
+  onSecurityFindings: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('security:findings', handler);
+    return () => ipcRenderer.removeListener('security:findings', handler);
+  },
   createFile: (parentDir, name) => ipcRenderer.invoke('create-file', parentDir, name),
   createDirectory: (parentDir, name) => ipcRenderer.invoke('create-directory', parentDir, name),
   deleteEntry: (targetPath) => ipcRenderer.invoke('delete-entry', targetPath),

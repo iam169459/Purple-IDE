@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Logger } from './types';
 
-export type EndpointType = 'openai' | 'free' | 'ollama' | 'local_other' | 'custom' | 'mcp';
+export type EndpointType = 'openai' | 'anthropic' | 'free' | 'ollama' | 'local_other' | 'custom' | 'mcp';
 export type FreeProvider = 'groq' | 'deepseek' | 'gemini' | 'nvidia';
 
 export interface ModelOption {
@@ -71,8 +71,15 @@ export const OPENAI_MODELS: ModelOption[] = [
   { value: 'gpt-3.5-turbo', label: 'GPT-3.5 Turbo' },
 ];
 
+export const ANTHROPIC_MODELS: ModelOption[] = [
+  { value: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
+  { value: 'claude-3-7-sonnet-latest', label: 'Claude 3.7 Sonnet' },
+  { value: 'claude-3-5-haiku-latest', label: 'Claude 3.5 Haiku' },
+];
+
 export const ENDPOINT_LABELS: Record<EndpointType, string> = {
   openai: 'OpenAI',
+  anthropic: 'Claude',
   free: 'Free cloud',
   ollama: 'Ollama',
   local_other: 'Local server',
@@ -92,7 +99,7 @@ interface AiPrefs {
 const AI_KEY = 'purple-ai-prefs-v2';
 const MODEL_KEY = 'ai-model';
 
-const ENDPOINTS: EndpointType[] = ['openai', 'free', 'ollama', 'local_other', 'custom', 'mcp'];
+const ENDPOINTS: EndpointType[] = ['openai', 'anthropic', 'free', 'ollama', 'local_other', 'custom', 'mcp'];
 const PROVIDERS: FreeProvider[] = ['groq', 'deepseek', 'gemini', 'nvidia'];
 
 const readPrefs = (): AiPrefs => {
@@ -120,6 +127,7 @@ const defaultModelFor = (
   localModels: string[],
 ): string => {
   if (endpoint === 'openai') return OPENAI_MODELS[0].value;
+  if (endpoint === 'anthropic') return ANTHROPIC_MODELS[0].value;
   if (endpoint === 'free') return FREE_PROVIDERS[freeProvider]?.models[0]?.value || '';
   if (endpoint === 'ollama') return ollamaModels[0] || '';
   if (endpoint === 'local_other') return localModels[0] || 'meta-llama-3-8b-instruct';
@@ -224,6 +232,7 @@ export function useAiSettings(log: Logger) {
   const modelOptions = useMemo<ModelOption[]>(() => {
     switch (endpointType) {
       case 'openai': return OPENAI_MODELS;
+      case 'anthropic': return ANTHROPIC_MODELS;
       case 'free': return FREE_PROVIDERS[freeProvider]?.models || [];
       case 'ollama': return ollamaModels.map((name) => ({ value: name, label: name }));
       case 'local_other': return localModels.length > 0
@@ -236,6 +245,7 @@ export function useAiSettings(log: Logger) {
 
   const effectiveEndpoint = useMemo(() => {
     if (endpointType === 'openai') return 'https://api.openai.com';
+    if (endpointType === 'anthropic') return 'https://api.anthropic.com';
     if (endpointType === 'ollama') return 'http://localhost:11434';
     if (endpointType === 'local_other') return localEndpoint || 'http://localhost:1234';
     if (endpointType === 'free') return FREE_PROVIDERS[freeProvider]?.endpoint || '';

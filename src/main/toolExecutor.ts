@@ -3,6 +3,7 @@ import path from 'path';
 import { spawn } from 'child_process';
 import type { ToolCall } from './toolParser.js';
 import { applyUnifiedDiff } from './agents/patchEngine.js';
+import { securityManager } from './securityManager.js';
 
 export interface DiffLine {
   type: 'added' | 'removed' | 'context';
@@ -170,6 +171,7 @@ function searchContent(dir: string, query: string, maxResults: number = 50): { f
 
   for (const file of files) {
     if (results.length >= maxResults) break;
+    if (securityManager.isProtectedFile(file)) continue;
     try {
       const content = fs.readFileSync(file, 'utf-8');
       const lines = content.split('\n');
@@ -233,6 +235,10 @@ export async function executeTool(call: ToolCall, workspaceRoot: string): Promis
     if (!isPathSafe(resolvedPath, workspaceRoot)) {
       return { success: false, error: 'Path is outside workspace' };
     }
+    if (securityManager.isProtectedFile(path.relative(workspaceRoot, resolvedPath))) {
+      securityManager.logBlockedWrite(path.relative(workspaceRoot, resolvedPath));
+      return { success: false, error: 'Blocked: this is a protected secret file (.env/key material) — AI tools cannot modify it.' };
+    }
 
     let oldContent = '';
     let diff: DiffLine[] | undefined;
@@ -241,12 +247,22 @@ export async function executeTool(call: ToolCall, workspaceRoot: string): Promis
       diff = computeDiff(oldContent, content);
     }
 
+    const secretFindings = securityManager.scanContent(content, path.relative(workspaceRoot, resolvedPath));
+    const criticalSecrets = secretFindings.filter(f => f.severity === 'critical');
+    if (criticalSecrets.length > 0) {
+      return {
+        success: false,
+        error: `Blocked by security manager: write would embed ${criticalSecrets.length} credential(s) (${criticalSecrets[0].detail}). Use environment variables instead.`,
+      };
+    }
+
     const dir = path.dirname(resolvedPath);
     if (!fs.existsSync(dir)) {
       fs.mkdirSync(dir, { recursive: true });
     }
     await fs.promises.writeFile(resolvedPath, content, 'utf-8');
-    return { success: true, path: resolvedPath, diff, oldContent };
+    const warned = secretFindings.filter(f => f.severity !== 'critical');
+    return { success: true, path: resolvedPath, diff, oldContent, status: warned.length > 0 ? `security note: ${warned.length} possible credential assignment(s)` : undefined };
   }
 
   if (tool === 'read_file') {
@@ -255,6 +271,10 @@ export async function executeTool(call: ToolCall, workspaceRoot: string): Promis
     const resolvedPath = resolvePath(rawPath, workspaceRoot);
     if (!fs.existsSync(resolvedPath)) {
       return { success: false, error: `File not found: ${rawPath}` };
+    }
+    if (securityManager.isProtectedFile(path.relative(workspaceRoot, resolvedPath)) && !securityManager.getPolicy().allowEnvRead) {
+      securityManager.logBlockedRead(path.relative(workspaceRoot, resolvedPath));
+      return { success: false, error: 'Blocked: this is a protected secret file (.env/key material). Enable "Allow AI to read .env files" in Settings → Security if you really need it.' };
     }
     const content = fs.readFileSync(resolvedPath, 'utf-8');
     return { success: true, path: resolvedPath, content };
@@ -275,6 +295,10 @@ export async function executeTool(call: ToolCall, workspaceRoot: string): Promis
     if (!oldContent.includes(oldText)) {
       return { success: false, error: 'oldString not found in file' };
     }
+    if (securityManager.isProtectedFile(path.relative(workspaceRoot, resolvedPath))) {
+      securityManager.logBlockedWrite(path.relative(workspaceRoot, resolvedPath));
+      return { success: false, error: 'Blocked: this is a protected secret file (.env/key material) — AI tools cannot modify it.' };
+    }
     const newContent = oldContent.replace(oldText, newText);
     const diff = computeDiff(oldContent, newContent);
     await fs.promises.writeFile(resolvedPath, newContent, 'utf-8');
@@ -294,6 +318,10 @@ export async function executeTool(call: ToolCall, workspaceRoot: string): Promis
     if (!fs.existsSync(resolvedPath)) {
       return { success: false, error: `File not found: ${rawPath}` };
     }
+    if (securityManager.isProtectedFile(path.relative(workspaceRoot, resolvedPath))) {
+      securityManager.logBlockedWrite(path.relative(workspaceRoot, resolvedPath));
+      return { success: false, error: 'Blocked: this is a protected secret file (.env/key material) — AI tools cannot modify it.' };
+    }
     const oldContent = fs.readFileSync(resolvedPath, 'utf-8');
     const patchResult = applyUnifiedDiff(oldContent, diffText);
     if (!patchResult.success) {
@@ -310,6 +338,10 @@ export async function executeTool(call: ToolCall, workspaceRoot: string): Promis
     const resolvedPath = resolvePath(rawPath, workspaceRoot);
     if (!fs.existsSync(resolvedPath)) {
       return { success: false, error: `File not found: ${rawPath}` };
+    }
+    if (securityManager.isProtectedFile(path.relative(workspaceRoot, resolvedPath))) {
+      securityManager.logBlockedWrite(path.relative(workspaceRoot, resolvedPath));
+      return { success: false, error: 'Blocked: this is a protected secret file (.env/key material) — AI tools cannot delete it.' };
     }
     const stat = fs.statSync(resolvedPath);
     if (stat.isDirectory()) {
@@ -381,7 +413,13 @@ export async function executeTool(call: ToolCall, workspaceRoot: string): Promis
   if (tool === 'run_code') {
     const command = args.command as string | undefined;
     if (!command) return { success: false, error: 'run_code missing "command"' };
-    return runCommand(command, workspaceRoot);
+    const verdict = securityManager.checkCommand(command);
+    if (!verdict.allowed) {
+      return { success: false, error: `run_code blocked by security manager — ${verdict.reason}` };
+    }
+    const result = await runCommand(command, workspaceRoot);
+    if (verdict.reason) result.status = verdict.reason;
+    return result;
   }
 
   if (tool === 'read_terminal') {

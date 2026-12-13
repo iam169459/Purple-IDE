@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { UpdateStatus } from '../electron.d.ts';
 import TitleBar from './TitleBar';
 import ActivityBar, { type ActivityId } from './ActivityBar';
 import StatusBar from './StatusBar';
@@ -13,7 +14,7 @@ import CommandPalette from './CommandPalette';
 import QuickOpen from './QuickOpen';
 import ModelPicker from './ModelPicker';
 import ShortcutsOverlay from './ShortcutsOverlay';
-import SettingsView, { type WorkbenchSettings, type SettingsCategory, type ThemeId } from './SettingsView';
+import SettingsView, { type WorkbenchSettings, type SettingsCategory, type ThemeId, type DesignStyle } from './SettingsView';
 import { TEAM_PRESETS } from '../orchestrator/presets';
 import { WorkbenchProvider, useWorkbench } from '../workbench/WorkbenchProvider';
 import { useCommands, type CommandActions } from '../workbench/useCommands';
@@ -26,11 +27,13 @@ const SETTINGS_KEY = 'purple-settings-v2';
 
 const DEFAULT_SETTINGS: WorkbenchSettings = {
   theme: 'purple-dark',
+  design: 'modern',
   fontSize: 13,
   wordWrap: false,
   minimap: true,
   aiTemperature: 0.3,
   aiToolsEnabled: true,
+  agentBudgetTokens: 0,
 };
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -42,13 +45,16 @@ const loadSettings = (): WorkbenchSettings => {
     if (raw) stored = JSON.parse(raw) as Partial<WorkbenchSettings>;
   } catch {}
   const themes: ThemeId[] = ['purple-dark', 'dark-modern', 'light-modern', 'high-contrast'];
+  const designs: DesignStyle[] = ['modern', 'classic', 'neon'];
   return {
     theme: stored.theme && themes.includes(stored.theme) ? stored.theme : DEFAULT_SETTINGS.theme,
+    design: stored.design && designs.includes(stored.design) ? stored.design : DEFAULT_SETTINGS.design,
     fontSize: clamp(Number(stored.fontSize) || 13, 10, 24),
     wordWrap: Boolean(stored.wordWrap),
     minimap: stored.minimap !== false,
     aiTemperature: clamp(Number(stored.aiTemperature) || 0, 0, 2),
     aiToolsEnabled: stored.aiToolsEnabled !== false,
+    agentBudgetTokens: Math.max(0, Math.floor(Number(stored.agentBudgetTokens) || 0)),
   };
 };
 
@@ -91,6 +97,14 @@ const WorkbenchShell: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('appearance');
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+
+  useEffect(() => {
+    window.electronAPI.getUpdateInfo?.().then((info) => {
+      if (info.success) setUpdateStatus(info.status);
+    }).catch(() => {});
+    return window.electronAPI.onUpdateStatus?.((status) => setUpdateStatus(status)) ?? undefined;
+  }, []);
 
   const editorRef = useRef<EditorHandle>(null);
 
@@ -104,6 +118,10 @@ const WorkbenchShell: React.FC = () => {
   const updateSettings = useCallback((patch: Partial<WorkbenchSettings>) => {
     setSettings((previous) => ({ ...previous, ...patch }));
   }, []);
+
+  useEffect(() => {
+    window.electronAPI?.agentSetBudget?.(settings.agentBudgetTokens).catch?.(() => {});
+  }, [settings.agentBudgetTokens]);
 
   const openSettings = useCallback((category: SettingsCategory = 'appearance') => {
     setSettingsCategory(category);
@@ -188,6 +206,8 @@ const WorkbenchShell: React.FC = () => {
     'new-terminal': newTerminal,
     'run-file': () => { void runActiveFile(); },
     'open-settings': () => openSettings('appearance'),
+    'check-updates': () => openSettings('about'),
+    'security-scan': () => { openSettings('security'); void window.electronAPI.securityScan(); },
     'keyboard-shortcuts': () => setShortcutsOpen(true),
     'select-model': () => setModelPickerOpen(true),
     'go-back': goBack,
@@ -239,6 +259,7 @@ const WorkbenchShell: React.FC = () => {
     document.documentElement.classList.remove('theme-purple-dark', 'theme-dark-modern', 'theme-light-modern', 'theme-high-contrast');
     document.documentElement.classList.add(`theme-${settings.theme}`);
     document.documentElement.setAttribute('data-theme', settings.theme);
+    document.documentElement.setAttribute('data-design', settings.design || 'modern');
     try {
       localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
       localStorage.setItem('purple-theme', settings.theme);
@@ -337,6 +358,26 @@ const WorkbenchShell: React.FC = () => {
               onRefresh={workspace.refreshTree}
               onOpenAI={() => { if (!layout.aiVisible) layout.toggleAi(); }}
               onError={output.log}
+              onLaunchTeam={(goal, preset) => {
+                if (!layout.aiVisible) layout.toggleAi();
+                if (!rootFolder) {
+                  output.log('Open a folder first, then launch a team.');
+                  return;
+                }
+                const fullGoal = preset ? `[${preset.name}] ${goal}` : goal;
+                void window.electronAPI.agentPlan(fullGoal, rootFolder)
+                  .then((res) => {
+                    if (!res.success) {
+                      output.log(`Team launch failed: ${res.error}`);
+                      return undefined;
+                    }
+                    return window.electronAPI.agentExecute();
+                  })
+                  .then((exec) => {
+                    if (exec && !exec.success) output.log(`Team execution failed: ${exec.error}`);
+                  })
+                  .catch((err) => output.log(`Team launch failed: ${String(err)}`));
+              }}
               onSourceStateChange={workspace.applyGitState}
             />
           </aside>
@@ -452,6 +493,16 @@ const WorkbenchShell: React.FC = () => {
         model={ai.model}
         ollamaState={ai.ollamaState}
         ollamaModelCount={ai.ollamaModels.length}
+        updateLabel={
+          updateStatus?.state === 'downloaded'
+            ? `Update ready${updateStatus.version ? ` · ${updateStatus.version}` : ''}`
+            : updateStatus?.state === 'downloading'
+              ? `Update ${updateStatus.percent ?? 0}%`
+              : updateStatus?.state === 'available'
+                ? 'Update downloading…'
+                : null
+        }
+        onOpenUpdates={() => openSettings('about')}
         onOpenSourceControl={() => showSideView('source-control')}
         onOpenProblems={() => layout.showPanel('problems')}
         onOpenAI={() => { if (!layout.aiVisible) layout.toggleAi(); }}

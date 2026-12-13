@@ -21,6 +21,8 @@ interface Props {
   model: string;
   ollamaState: OllamaState;
   ollamaModelCount: number;
+  updateLabel: string | null;
+  onOpenUpdates: () => void;
   onOpenSourceControl: () => void;
   onOpenProblems: () => void;
   onOpenAI: () => void;
@@ -52,6 +54,8 @@ const StatusBar: React.FC<Props> = ({
   model,
   ollamaState,
   ollamaModelCount,
+  updateLabel,
+  onOpenUpdates,
   onOpenSourceControl,
   onOpenProblems,
   onOpenAI,
@@ -143,6 +147,17 @@ const StatusBar: React.FC<Props> = ({
         >
           {THEME_LABEL[theme]}
         </button>
+        {updateLabel && (
+          <button
+            type="button"
+            className="wb-status-item is-clickable wb-update-chip"
+            onClick={onOpenUpdates}
+            title="Open update details"
+          >
+            <Codi name="sync" size={12} />
+            <span>{updateLabel}</span>
+          </button>
+        )}
         <button
           type="button"
           className="wb-status-item is-clickable wb-status-icon"

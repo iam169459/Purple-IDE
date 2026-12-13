@@ -17,6 +17,217 @@ export interface ToolCall {
   arguments: Record<string, unknown>;
 }
 
+export interface ToolSchema {
+  description: string;
+  parameters: {
+    type: 'object';
+    properties: Record<string, { type: string; description: string }>;
+    required?: string[];
+  };
+}
+
+/**
+ * Declarative schemas for every agent tool. Shared by three consumers:
+ * the role allowlists (names), the security manager (paths) and native
+ * function calling (descriptions + JSON Schema) in modelRouter.
+ */
+export const TOOL_SCHEMAS: Record<string, ToolSchema> = {
+  read_file: {
+    description: 'Read the full text content of a file in the workspace.',
+    parameters: {
+      type: 'object',
+      properties: { path: { type: 'string', description: 'Workspace-relative file path' } },
+      required: ['path'],
+    },
+  },
+  write_file: {
+    description: 'Create or overwrite a file with the given content.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Workspace-relative file path' },
+        content: { type: 'string', description: 'Full file content to write' },
+      },
+      required: ['path', 'content'],
+    },
+  },
+  edit_file: {
+    description: 'Replace an exact text snippet in a file with new text.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Workspace-relative file path' },
+        oldString: { type: 'string', description: 'Exact existing text to replace' },
+        newString: { type: 'string', description: 'Replacement text' },
+      },
+      required: ['path', 'oldString', 'newString'],
+    },
+  },
+  apply_patch: {
+    description: 'Apply a unified diff patch to a file.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Workspace-relative file path' },
+        diff: { type: 'string', description: 'Unified diff to apply' },
+      },
+      required: ['path', 'diff'],
+    },
+  },
+  delete_file: {
+    description: 'Delete a file from the workspace.',
+    parameters: {
+      type: 'object',
+      properties: { path: { type: 'string', description: 'Workspace-relative file path' } },
+      required: ['path'],
+    },
+  },
+  list_files: {
+    description: 'List files and directories under a workspace directory.',
+    parameters: {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Workspace-relative directory (default: root)' },
+        maxDepth: { type: 'number', description: 'Maximum recursion depth' },
+        pattern: { type: 'string', description: 'Optional glob-style filter' },
+      },
+    },
+  },
+  search_files: {
+    description: 'Find file paths in the workspace matching a query.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Filename query' },
+        path: { type: 'string', description: 'Workspace-relative directory (default: root)' },
+      },
+      required: ['query'],
+    },
+  },
+  search_content: {
+    description: 'Search file contents for a text or regex pattern.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Text or regex to search for' },
+        path: { type: 'string', description: 'Workspace-relative directory or file (default: root)' },
+      },
+      required: ['query'],
+    },
+  },
+  run_code: {
+    description: 'Run a shell command in the workspace root and return its output.',
+    parameters: {
+      type: 'object',
+      properties: { command: { type: 'string', description: 'Shell command to execute' } },
+      required: ['command'],
+    },
+  },
+  build_project: {
+    description: 'Run the project build command.',
+    parameters: { type: 'object', properties: {} },
+  },
+  run_tests: {
+    description: 'Run the project test suite, optionally filtered by a pattern.',
+    parameters: {
+      type: 'object',
+      properties: { pattern: { type: 'string', description: 'Optional test-name filter' } },
+    },
+  },
+  lint_code: {
+    description: 'Run the linter on a file.',
+    parameters: {
+      type: 'object',
+      properties: { path: { type: 'string', description: 'Workspace-relative file path' } },
+      required: ['path'],
+    },
+  },
+  format_code: {
+    description: 'Run the formatter on a file.',
+    parameters: {
+      type: 'object',
+      properties: { path: { type: 'string', description: 'Workspace-relative file path' } },
+      required: ['path'],
+    },
+  },
+  type_check: {
+    description: 'Run the type checker over the project.',
+    parameters: { type: 'object', properties: {} },
+  },
+  get_project_info: {
+    description: 'Get project metadata: stack, scripts, dependencies.',
+    parameters: { type: 'object', properties: {} },
+  },
+  get_system_info: {
+    description: 'Get platform, OS and runtime versions.',
+    parameters: { type: 'object', properties: {} },
+  },
+  list_dependencies: {
+    description: 'List the project dependencies from its manifest.',
+    parameters: { type: 'object', properties: {} },
+  },
+  git_status: {
+    description: 'Show the working tree status.',
+    parameters: { type: 'object', properties: {} },
+  },
+  git_diff: {
+    description: 'Show the current uncommitted diff.',
+    parameters: {
+      type: 'object',
+      properties: { path: { type: 'string', description: 'Optional file path to diff' } },
+    },
+  },
+  git_log: {
+    description: 'Show recent commit history.',
+    parameters: {
+      type: 'object',
+      properties: {
+        count: { type: 'number', description: 'Number of commits (default 10)' },
+        path: { type: 'string', description: 'Optional file path filter' },
+      },
+    },
+  },
+  git_commit: {
+    description: 'Stage all changes and create a commit with the given message.',
+    parameters: {
+      type: 'object',
+      properties: { message: { type: 'string', description: 'Commit message' } },
+      required: ['message'],
+    },
+  },
+};
+
+/** OpenAI-compatible function-calling payload. */
+export function toOpenAITools(names: string[]) {
+  return names
+    .filter(name => TOOL_SCHEMAS[name])
+    .map(name => ({
+      type: 'function',
+      function: {
+        name,
+        description: TOOL_SCHEMAS[name].description,
+        parameters: TOOL_SCHEMAS[name].parameters,
+      },
+    }));
+}
+
+/** Anthropic Messages API tools payload. */
+export function toAnthropicTools(names: string[]) {
+  return names
+    .filter(name => TOOL_SCHEMAS[name])
+    .map(name => ({
+      name,
+      description: TOOL_SCHEMAS[name].description,
+      input_schema: TOOL_SCHEMAS[name].parameters,
+    }));
+}
+
+/** A tool call returned by a provider's native tool-calling channel. */
+export interface NativeToolCall {
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
 /**
  * Find the index of the closing brace matching the opening brace at `openIdx`,
  * correctly skipping braces inside JSON strings.

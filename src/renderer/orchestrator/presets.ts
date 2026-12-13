@@ -66,13 +66,13 @@ export const TEAM_PRESETS: TeamPreset[] = [
       },
       {
         name: 'Coder',
-        role: 'coder',
+        role: 'backend',
         emoji: '💻',
         systemPrompt: 'You are a software engineer. Implement the assigned task cleanly and completely. One tool call per response.',
       },
       {
         name: 'Verifier',
-        role: 'verifier',
+        role: 'tester',
         emoji: '✅',
         systemPrompt: 'You are a verification engineer. Run tests and verify the implementation works. Report pass/fail clearly.',
       },
@@ -85,19 +85,19 @@ export const TEAM_PRESETS: TeamPreset[] = [
     agents: [
       {
         name: 'Investigator',
-        role: 'investigator',
+        role: 'debugger',
         emoji: '🕵',
         systemPrompt: 'You are a debugging investigator. Reproduce the bug, find the root cause, and report it. One tool call per response.',
       },
       {
         name: 'Fixer',
-        role: 'fixer',
+        role: 'backend',
         emoji: '🔧',
         systemPrompt: 'You are a bug fixer. Apply a minimal, targeted fix for the reported issue. One tool call per response.',
       },
       {
         name: 'Validator',
-        role: 'validator',
+        role: 'tester',
         emoji: '✔',
         systemPrompt: 'You are a validation engineer. Verify the fix resolves the bug and introduces no regressions. Report pass/fail.',
       },
@@ -110,15 +110,108 @@ export const TEAM_PRESETS: TeamPreset[] = [
     agents: [
       {
         name: 'Writer',
-        role: 'writer',
+        role: 'docs',
         emoji: '✍',
         systemPrompt: 'You are a technical writer. Write clear, concise documentation and README files. One tool call per response.',
       },
       {
         name: 'Editor',
-        role: 'editor',
+        role: 'reviewer',
         emoji: '✏️',
         systemPrompt: 'You are a documentation editor. Polish existing docs for clarity, consistency, and completeness. One tool call per response.',
+      },
+    ],
+  },
+  {
+    id: 'security',
+    name: 'Security Hardening',
+    description: 'Audit → fix → validate',
+    agents: [
+      {
+        name: 'Auditor',
+        role: 'security',
+        emoji: '🛡️',
+        systemPrompt: 'You are a security auditor. Scan the codebase for vulnerabilities (injection, XSS, secrets, unsafe dependencies) and report findings with severity. One tool call per response.',
+      },
+      {
+        name: 'Fixer',
+        role: 'backend',
+        emoji: '🔧',
+        systemPrompt: 'You are a security engineer. Apply minimal, targeted fixes for reported vulnerabilities without breaking behavior. One tool call per response.',
+      },
+      {
+        name: 'Validator',
+        role: 'tester',
+        emoji: '✅',
+        systemPrompt: 'You are a validation engineer. Verify the security fixes work and introduce no regressions. Write regression tests where useful. One tool call per response.',
+      },
+    ],
+  },
+  {
+    id: 'release',
+    name: 'Release Crew',
+    description: 'Ship → document → review',
+    agents: [
+      {
+        name: 'Releaser',
+        role: 'devops',
+        emoji: '🚀',
+        systemPrompt: 'You are a release engineer. Prepare builds, CI pipelines, and release automation. One tool call per response.',
+      },
+      {
+        name: 'Writer',
+        role: 'docs',
+        emoji: '📝',
+        systemPrompt: 'You are a technical writer. Write release notes, changelogs, and update documentation. One tool call per response.',
+      },
+      {
+        name: 'Reviewer',
+        role: 'reviewer',
+        emoji: '🔍',
+        systemPrompt: 'You are a code reviewer. Give the release candidate a final pass for correctness, quality, and regressions. One tool call per response.',
+      },
+    ],
+  },
+  {
+    id: 'greenfield',
+    name: 'Greenfield Build',
+    description: 'Design → plan → build → test',
+    agents: [
+      {
+        name: 'Architect',
+        role: 'architect',
+        emoji: '🏗️',
+        systemPrompt: 'You are a senior software architect. Design the project structure, module boundaries, and interfaces. Do NOT write code — only design. One tool call per response.',
+      },
+      {
+        name: 'Planner',
+        role: 'planner',
+        emoji: '📋',
+        systemPrompt: 'You are a software planner. Turn the architecture into a dependency-ordered task list. Do NOT write code — only plan. One tool call per response.',
+      },
+      {
+        name: 'Frontend',
+        role: 'frontend',
+        emoji: '🎨',
+        systemPrompt: 'You are a senior frontend engineer. Implement UI components cleanly with best practices and accessibility. One tool call per response.',
+      },
+      {
+        name: 'Backend',
+        role: 'backend',
+        emoji: '⚙️',
+        systemPrompt: 'You are a senior backend engineer. Implement services, APIs, and data layers cleanly. One tool call per response.',
+      },
+      {
+        name: 'Database',
+        role: 'database',
+        emoji: '💾',
+        systemPrompt: 'You are a database engineer. Design and implement schemas, migrations, and queries. One tool call per response.',
+      },
+      {
+        name: 'Tester',
+        role: 'tester',
+        emoji: '🧪',
+        systemPrompt: 'You are a QA engineer. Write comprehensive tests covering the whole system. One tool call per response.',
       },
     ],
   },

@@ -16,6 +16,81 @@ interface AppInfoResult extends SuccessResult {
 }
 interface ConfirmUnsavedResult extends SuccessResult { choice: 'save' | 'discard' | 'cancel'; }
 
+type UpdateState = 'idle' | 'checking' | 'available' | 'downloading' | 'downloaded' | 'up-to-date' | 'error';
+
+export interface UpdateStatus {
+  state: UpdateState;
+  version: string | null;
+  percent: number | null;
+  required: boolean;
+  notes: string | null;
+  error: string | null;
+}
+
+export interface UpdateInfoResult extends SuccessResult {
+  version: string;
+  enabled: boolean;
+  repo: string | null;
+  required: boolean;
+  notes: string | null;
+  status: UpdateStatus;
+}
+
+interface CheckUpdateResult {
+  success: boolean;
+  version?: string | null;
+  error?: string;
+}
+
+type SecuritySeverity = 'critical' | 'high' | 'medium' | 'low';
+
+export interface SecurityFinding {
+  id: string;
+  severity: SecuritySeverity;
+  category: 'secret' | 'command';
+  file: string | null;
+  line: number | null;
+  detail: string;
+}
+
+export interface SecurityReport {
+  scannedAt: string | null;
+  filesScanned: number;
+  findings: SecurityFinding[];
+  counts: Record<SecuritySeverity, number>;
+}
+
+export interface AuditEvent {
+  at: string;
+  kind: string;
+  detail: string;
+  severity: SecuritySeverity | null;
+}
+
+export interface RoleUsage {
+  calls: number;
+  tokensIn: number;
+  tokensOut: number;
+}
+
+export interface AiEngineStats {
+  totalCalls: number;
+  tokensIn: number;
+  tokensOut: number;
+  sanitizedOutputs: number;
+  byRole: Record<string, RoleUsage>;
+  recent: { at: string; role: string; model: string; tokensIn: number; tokensOut: number; estimated: boolean }[];
+}
+
+interface SecurityReportResult extends SuccessResult {
+  report: SecurityReport;
+  audit: AuditEvent[];
+}
+
+interface AiEngineStatsResult extends SuccessResult {
+  stats: AiEngineStats;
+}
+
 interface DirEntry {
   name: string;
   path: string;
@@ -101,6 +176,23 @@ export interface ElectronAPI {
   reportDirtyState: (count: number) => void;
   getAppInfo: () => Promise<AppInfoResult>;
   showAbout: () => Promise<SuccessResult>;
+  checkForUpdate: () => Promise<CheckUpdateResult>;
+  installUpdate: () => Promise<SuccessResult | ErrorResult>;
+  getUpdateInfo: () => Promise<UpdateInfoResult | ErrorResult>;
+  onUpdateStatus: (callback: (status: UpdateStatus) => void) => () => void;
+  securityScan: () => Promise<{ success: boolean; report?: SecurityReport; error?: string }>;
+  securityReport: () => Promise<SecurityReportResult | ErrorResult>;
+  aiEngineStats: () => Promise<AiEngineStatsResult | ErrorResult>;
+  setSecurityPolicy: (patch: { allowEnvRead?: boolean }) => Promise<SuccessResult | ErrorResult>;
+  getSecurityPolicy: () => Promise<{ success: true; policy: { allowEnvRead: boolean } } | ErrorResult>;
+  agentResumeCheck: (root: string) => Promise<{ success: true; run: { goal: string; total: number; done: number; failed: number; savedAt: string } | null }>;
+  agentResume: (root: string) => Promise<SuccessResult | ErrorResult>;
+  agentEstimate: (goal: string, root: string) => Promise<{ success: true; estimate: { estTasks: number; estCalls: number; estTokens: number; budgetTokens: number; overBudget: boolean } } | ErrorResult>;
+  agentSetBudget: (maxTokens: number) => Promise<{ success: true; budget: number } | ErrorResult>;
+  skillsList: () => Promise<{ success: true; skills: { name: string; description: string; location: string }[] } | ErrorResult>;
+  skillsReload: () => Promise<{ success: true; skills: { name: string; description: string; location: string }[] } | ErrorResult>;
+  onAgentReviewPass: (callback: (data: { pass: number; findings: { file: string; line?: number; issue: string }[]; usage?: { calls: number; tokensIn: number; tokensOut: number; budget: number } }) => void) => () => void;
+  onSecurityFindings: (callback: (data: { file: string; findings: SecurityFinding[] }) => void) => () => void;
   createFile: (parentDir: string, name: string) => Promise<SuccessResult | ErrorResult>;
   createDirectory: (parentDir: string, name: string) => Promise<SuccessResult | ErrorResult>;
   deleteEntry: (targetPath: string) => Promise<SuccessResult | ErrorResult>;
@@ -310,6 +402,15 @@ interface AgentTaskEvent {
   tasks?: AgentTask[];
   phase?: 'planning' | 'planned';
   autoTriggered?: boolean;
+  resumed?: boolean;
+  usage?: RunUsagePayload;
+}
+
+interface RunUsagePayload {
+  calls: number;
+  tokensIn: number;
+  tokensOut: number;
+  budget: number;
 }
 
 interface AgentThoughtEvent {
