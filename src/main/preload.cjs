@@ -26,6 +26,15 @@ const api = {
   getSecurityPolicy: () => ipcRenderer.invoke('security:get-policy'),
   agentResumeCheck: (root) => ipcRenderer.invoke('agent:resume-check', root),
   agentResume: (root) => ipcRenderer.invoke('agent:resume', root),
+  agentEstimate: (goal, root) => ipcRenderer.invoke('agent:estimate', goal, root),
+  agentSetBudget: (maxTokens) => ipcRenderer.invoke('agent:set-budget', maxTokens),
+  skillsList: () => ipcRenderer.invoke('skills:list'),
+  skillsReload: () => ipcRenderer.invoke('skills:reload'),
+  onAgentReviewPass: (callback) => {
+    const handler = (_event, data) => callback(data);
+    ipcRenderer.on('agent:review-pass', handler);
+    return () => ipcRenderer.removeListener('agent:review-pass', handler);
+  },
   onSecurityFindings: (callback) => {
     const handler = (_event, data) => callback(data);
     ipcRenderer.on('security:findings', handler);

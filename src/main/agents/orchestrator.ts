@@ -15,6 +15,7 @@ import { DOCS_SYSTEM_PROMPT, DOCS_TOOLS } from './roles/docs.js';
 import { projectContext } from '../projectContext.js';
 import { securityManager } from '../securityManager.js';
 import { aiEngine } from '../aiEngine.js';
+import { skillsManager } from '../skillsManager.js';
 import { executeTool } from '../toolExecutor.js';
 import type { ToolCall } from '../toolParser.js';
 import { extractToolCalls } from '../toolParser.js';
@@ -75,8 +76,32 @@ const RUN_CHECKPOINT_DEBOUNCE_MS = 1500;
 
 const WRITE_TOOLS = new Set(['write_file', 'edit_file', 'apply_patch', 'delete_file']);
 const MAX_TOOL_ITERATIONS = 8;
+const MAX_REVIEW_PASSES = 2;
+const MAX_REVIEW_FINDINGS = 4;
+const MAX_REVIEW_FILES = 6;
 const APPROVAL_TIMEOUT_MS = 120_000;
 const THOUGHT_EMIT_INTERVAL_MS = 350;
+
+export class BudgetExceededError extends Error {
+  constructor(public readonly spent: number, public readonly budget: number) {
+    super(`Token budget exceeded (${spent.toLocaleString()} > ${budget.toLocaleString()}). Increase it in Settings → AI.`);
+    this.name = 'BudgetExceededError';
+  }
+}
+
+export interface RunUsage {
+  calls: number;
+  tokensIn: number;
+  tokensOut: number;
+}
+
+export interface RunEstimate {
+  estTasks: number;
+  estCalls: number;
+  estTokens: number;
+  budgetTokens: number;
+  overBudget: boolean;
+}
 
 interface RolePrompt {
   prompt: string;
@@ -100,6 +125,9 @@ export class AgentOrchestrator {
   private workspaceRoot: string | null = null;
   private goal = '';
   private checkpointTimer: ReturnType<typeof setTimeout> | null = null;
+  private touchedFiles = new Set<string>();
+  private budgetTokens = 0;
+  private runStartUsage: RunUsage = { calls: 0, tokensIn: 0, tokensOut: 0 };
 
   // ----------------------------- Run persistence ---------------------------
 
@@ -165,6 +193,8 @@ export class AgentOrchestrator {
       this.workspaceRoot = root;
       this.goal = run.goal;
       this.mode = run.mode ?? 'vibe';
+      this.touchedFiles = new Set();
+      this.runStartUsage = this.snapshotEngineUsage();
       this.tasks = run.tasks.map(t => ({
         ...t,
         status: t.status === 'running' || !VALID_ROLES.has(t.role) ? ('pending' as TaskStatus) : t.status,
@@ -223,6 +253,71 @@ export class AgentOrchestrator {
     return this.tasks;
   }
 
+  /** Max tokens for one run (in + out); 0 disables the guard. */
+  setBudget(maxTokens: number) {
+    this.budgetTokens = Number.isFinite(maxTokens) && maxTokens > 0 ? Math.floor(maxTokens) : 0;
+  }
+
+  getBudget(): number {
+    return this.budgetTokens;
+  }
+
+  private snapshotEngineUsage(): RunUsage {
+    const stats = aiEngine.getStats();
+    return { calls: stats.totalCalls, tokensIn: stats.tokensIn, tokensOut: stats.tokensOut };
+  }
+
+  /** Tokens spent since the current run started (plan or resume). */
+  getRunUsage(): RunUsage {
+    const stats = aiEngine.getStats();
+    return {
+      calls: Math.max(0, stats.totalCalls - this.runStartUsage.calls),
+      tokensIn: Math.max(0, stats.tokensIn - this.runStartUsage.tokensIn),
+      tokensOut: Math.max(0, stats.tokensOut - this.runStartUsage.tokensOut),
+    };
+  }
+
+  private assertBudget(estimatedNextTokens: number) {
+    if (!this.budgetTokens) return;
+    const used = this.getRunUsage();
+    const projected = used.tokensIn + used.tokensOut + estimatedNextTokens;
+    if (projected > this.budgetTokens) {
+      throw new BudgetExceededError(projected, this.budgetTokens);
+    }
+  }
+
+  private runUsagePayload(): RunUsage & { budget: number } {
+    return { ...this.getRunUsage(), budget: this.budgetTokens };
+  }
+
+  /**
+   * Pre-launch estimate without any model call: sizes the task count from the
+   * goal, sizes context from purple.md + memory, and prices a typical run
+   * (planning call + ~3 tool iterations per task).
+   */
+  estimateRun(goal: string, workspaceRoot: string): RunEstimate {
+    const goalWords = goal.trim().split(/\s+/).filter(Boolean).length;
+    const estTasks = Math.min(8, Math.max(2, Math.round(goalWords / 3) || 2));
+    let contextChars = 0;
+    try {
+      memoryManager.setWorkspace(workspaceRoot);
+      projectContext.setWorkspace(workspaceRoot);
+      contextChars += (projectContext.readForPrompt(4000) || '').length;
+      contextChars += (memoryManager.getContextForPrompt(4000) || '').length;
+    } catch {}
+    const contextTokens = Math.ceil(contextChars / 4);
+    const perTaskTokens = Math.ceil(contextTokens / 2) + 3 * (1500 + 1200);
+    const estTokens = contextTokens + 2500 + estTasks * perTaskTokens;
+    const estCalls = estTasks * 3 + 1;
+    return {
+      estTasks,
+      estCalls,
+      estTokens,
+      budgetTokens: this.budgetTokens,
+      overBudget: this.budgetTokens > 0 && estTokens > this.budgetTokens,
+    };
+  }
+
   stop() {
     this.generation++;
     this.running = false;
@@ -249,10 +344,14 @@ export class AgentOrchestrator {
     memoryManager.setWorkspace(workspaceRoot);
     this.workspaceRoot = workspaceRoot;
     this.goal = goal;
+    this.touchedFiles = new Set();
     projectContext.setWorkspace(workspaceRoot);
     securityManager.setWorkspace(workspaceRoot);
+    skillsManager.setWorkspace(workspaceRoot);
+    this.runStartUsage = this.snapshotEngineUsage();
     const memoryContext = memoryManager.getContextForPrompt(4000);
     const purpleContext = projectContext.readForPrompt(4000);
+    const skillsContext = skillsManager.readForPrompt(goal);
 
     this.emit('agent:task-start', { phase: 'planning' });
     this.thought('Planner', 'Analyzing objective and creating task DAG...');
@@ -265,12 +364,14 @@ export class AgentOrchestrator {
           role: 'planner',
           memoryContext: memoryContext || '(empty workspace — new project)',
           projectContext: purpleContext || '(not generated yet)',
+          skills: skillsContext || undefined,
         })}\n\nCreate the task DAG JSON.`,
       },
     ];
 
     this.abortController = new AbortController();
     const promptTokens = aiEngine.estimateTokens(messages.map(m => m.content).join('\n'));
+    this.assertBudget(promptTokens + 4096);
     const response = await modelRouter.chatStream(messages, {
       temperature: 0.2,
       maxTokens: 4096,
@@ -286,7 +387,7 @@ export class AgentOrchestrator {
     memoryManager.recordArchitectureFromPlan(goal, tasks);
     projectContext.notePlan(goal, tasks.length);
     this.scheduleCheckpoint();
-    this.emit('agent:task-start', { phase: 'planned', tasks });
+    this.emit('agent:task-start', { phase: 'planned', tasks, usage: this.runUsagePayload() });
     return tasks;
   }
 
@@ -327,23 +428,9 @@ export class AgentOrchestrator {
     this.abortController = new AbortController();
 
     try {
-      while (this.running && this.generation === myGeneration) {
-        const ready = this.tasks.filter(t =>
-          t.status === 'pending' &&
-          t.dependencies.every(dep => this.tasks.find(d => d.id === dep)?.status === 'done')
-        );
-
-        if (ready.length === 0) {
-          const unfinished = this.tasks.some(t => t.status === 'pending' || t.status === 'running');
-          if (!unfinished) break;
-          await new Promise(r => setTimeout(r, 500));
-          continue;
-        }
-
-        for (const task of ready) {
-          if (!this.running || this.generation !== myGeneration) break;
-          await this.executeTask(task);
-        }
+      await this.runScheduler(myGeneration);
+      if (this.running && this.generation === myGeneration) {
+        await this.reviewLoop(myGeneration);
       }
     } finally {
       if (this.generation === myGeneration) {
@@ -353,9 +440,147 @@ export class AgentOrchestrator {
         const allSettled = this.tasks.every(t => t.status === 'done' || t.status === 'failed');
         if (allSettled && this.tasks.every(t => t.status === 'done')) this.clearCheckpoint();
         else this.scheduleCheckpoint();
-        this.emit('agent:complete', { tasks: this.tasks });
+        this.emit('agent:complete', { tasks: this.tasks, usage: this.runUsagePayload() });
       }
     }
+  }
+
+  /** Scheduling loop: runs every pending task whose dependencies are done. */
+  private async runScheduler(myGeneration: number): Promise<void> {
+    while (this.running && this.generation === myGeneration) {
+      const ready = this.tasks.filter(t =>
+        t.status === 'pending' &&
+        t.dependencies.every(dep => this.tasks.find(d => d.id === dep)?.status === 'done')
+      );
+
+      if (ready.length === 0) {
+        const unfinished = this.tasks.some(t => t.status === 'pending' || t.status === 'running');
+        if (!unfinished) break;
+        await new Promise(r => setTimeout(r, 500));
+        continue;
+      }
+
+      for (const task of ready) {
+        if (!this.running || this.generation !== myGeneration) break;
+        await this.executeTask(task);
+      }
+    }
+  }
+
+  // ----------------------------- Review loop -------------------------------
+
+  /**
+   * After all tasks finish, re-review the files the run touched with the
+   * reviewer role. Actionable findings spawn fix tasks and the scheduler runs
+   * again; clean reviews end the loop. At most MAX_REVIEW_PASSES iterations.
+   */
+  private async reviewLoop(myGeneration: number): Promise<void> {
+    for (let pass = 1; pass <= MAX_REVIEW_PASSES; pass++) {
+      if (!this.running || this.generation !== myGeneration) return;
+      if (!this.tasks.every(t => t.status === 'done')) return;
+      if (this.touchedFiles.size === 0) return;
+
+      const findings = await this.reviewOnce(pass);
+      this.emit('agent:review-pass', { pass, findings, usage: this.runUsagePayload() });
+
+      if (findings.length === 0) {
+        this.thought('Reviewer', `Review pass ${pass}: no issues found`);
+        return;
+      }
+
+      this.thought('Reviewer', `Review pass ${pass}: ${findings.length} finding(s), spawning fixes`);
+      for (const finding of findings) {
+        this.tasks.push({
+          id: `fix-r${pass}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          role: this.roleForFile(finding.file),
+          description: `Fix review finding in ${finding.file}${finding.line ? `:${finding.line}` : ''}: ${finding.issue}`,
+          dependencies: [],
+          expectedFiles: [finding.file],
+          status: 'pending',
+        });
+      }
+      memoryManager.updateTaskQueue(this.tasks);
+      this.scheduleCheckpoint();
+      await this.runScheduler(myGeneration);
+    }
+  }
+
+  private async reviewOnce(pass: number): Promise<{ file: string; line?: number; issue: string }[]> {
+    const files = [...this.touchedFiles].slice(0, MAX_REVIEW_FILES);
+    const fileBlocks: string[] = [];
+    for (const rel of files) {
+      try {
+        const full = path.join(this.workspaceRoot || '', rel);
+        if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+          const content = fs.readFileSync(full, 'utf-8');
+          fileBlocks.push(`--- ${rel} (${content.split('\n').length} lines) ---\n${content.slice(0, 3500)}`);
+        }
+      } catch {}
+    }
+    if (fileBlocks.length === 0) return [];
+
+    const messages: ChatMessage[] = [
+      { role: 'system', content: REVIEWER_SYSTEM_PROMPT },
+      {
+        role: 'user',
+        content: `Run goal: ${this.goal}\n\nThe run just modified these files. Review them for correctness, security and consistency issues that must be fixed before this work is complete.\n\n${aiEngine.buildContext({
+          role: 'reviewer',
+          projectContext: projectContext.readForPrompt(2500) || '(none)',
+        })}\n\n${fileBlocks.join('\n\n')}\n\nRespond with ONLY a JSON object, no prose:\n{"findings":[{"file":"<relative path>","line":<number|null>,"severity":"high"|"medium"|"low","issue":"<what is wrong and how to fix it>"}]}\nUse an empty findings array if the files are good.`,
+      },
+    ];
+
+    try {
+      const promptTokens = aiEngine.estimateTokens(messages.map(m => m.content).join('\n'));
+      this.assertBudget(promptTokens + 2048);
+      const response = await modelRouter.chatStream(messages, {
+        temperature: 0.1,
+        maxTokens: 2048,
+        signal: this.abortController?.signal,
+      }, {
+        onDelta: (_d, full) => this.thoughtDelta('Reviewer', full),
+      });
+      aiEngine.recordUsage('reviewer', response.model ?? 'unknown', promptTokens, aiEngine.estimateTokens(response.content));
+      return this.parseFindings(aiEngine.sanitizeOutput(response.content).text);
+    } catch (error: any) {
+      if (error instanceof BudgetExceededError) throw error;
+      this.thought('Reviewer', `Review pass ${pass} could not complete: ${String(error?.message || error).slice(0, 160)}`);
+      return [];
+    }
+  }
+
+  private parseFindings(content: string): { file: string; line?: number; issue: string }[] {
+    const jsonMatch = content.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) return [];
+    let parsed: any;
+    try {
+      parsed = JSON.parse(jsonMatch[0]);
+    } catch {
+      try {
+        parsed = JSON.parse(jsonMatch[0].replace(/,\s*([}\]])/g, '$1'));
+      } catch {
+        return [];
+      }
+    }
+    if (!Array.isArray(parsed.findings)) return [];
+    return parsed.findings
+      .filter((f: any) => f && typeof f.issue === 'string' && typeof f.file === 'string')
+      .slice(0, MAX_REVIEW_FINDINGS)
+      .map((f: any) => ({
+        file: String(f.file),
+        line: typeof f.line === 'number' ? f.line : undefined,
+        issue: String(f.issue).slice(0, 500),
+      }));
+  }
+
+  private roleForFile(rel: string): AgentRole {
+    const ext = path.extname(rel).toLowerCase();
+    if (['.tsx', '.jsx', '.css', '.scss', '.html', '.vue', '.svelte'].includes(ext)) return 'frontend';
+    if (['.sql', '.prisma'].includes(ext)) return 'database';
+    if (['.py', '.go', '.rs', '.java', '.rb', '.php'].includes(ext)) return 'backend';
+    if (['.yaml', '.yml'].includes(ext)) return 'devops';
+    if (['.md'].includes(ext)) return 'docs';
+    return rel.includes('test') || rel.includes('spec') ? 'tester' : 'backend';
   }
 
   private async executeTask(task: Task) {
@@ -363,7 +588,7 @@ export class AgentOrchestrator {
     task.assignee = task.role;
     this.activeAgent = task.role;
     memoryManager.updateTaskQueue(this.tasks);
-    this.emit('agent:task-start', { task });
+    this.emit('agent:task-start', { task, usage: this.runUsagePayload() });
 
     const role = this.rolePrompt(task.role);
     const history: ChatMessage[] = [];
@@ -377,6 +602,7 @@ export class AgentOrchestrator {
         this.thought(task.role, iteration === 0 ? `Starting: ${task.description.slice(0, 120)}` : 'Continuing...');
 
         const promptTokens = aiEngine.estimateTokens(messages.map(m => m.content).join('\n'));
+        this.assertBudget(promptTokens + 4096);
         const response = await modelRouter.chatStream(messages, {
           temperature: task.role === 'planner' ? 0.2 : 0.3,
           maxTokens: 4096,
@@ -434,12 +660,20 @@ export class AgentOrchestrator {
       task.summary = error?.message;
       failureOutput = failureOutput || error?.message || 'Unknown error';
       this.thought(task.role, `Error: ${(failureOutput || 'unknown error').slice(0, 200)}`);
+      if (error instanceof BudgetExceededError) {
+        this.running = false;
+        this.emit('agent:thought-stream', {
+          agent: task.role,
+          thought: `Run stopped: ${error.message}`,
+          final: true,
+        });
+      }
     }
 
     memoryManager.updateTaskQueue(this.tasks);
     projectContext.noteTask(task.role, task.description, task.status, task.summary);
     this.scheduleCheckpoint();
-    this.emit('agent:task-update', { task });
+    this.emit('agent:task-update', { task, usage: this.runUsagePayload() });
 
     if (task.status === 'failed' && task.role !== 'debugger') {
       await this.triggerDebugger(task, failureOutput || task.summary || 'Unknown failure');
@@ -450,11 +684,13 @@ export class AgentOrchestrator {
   private buildTaskMessages(task: Task, systemPrompt: string, history: ChatMessage[]): ChatMessage[] {
     const memoryContext = memoryManager.getContextForPrompt(4000);
     const purpleContext = projectContext.readForPrompt(4000);
+    const skillsContext = skillsManager.readForPrompt(`${this.goal} ${task.description} ${task.expectedFiles.join(' ')}`);
     const fileContext = this.describeExpectedFiles(task);
     const contextBlock = aiEngine.buildContext({
       role: task.role,
       memoryContext: memoryContext || '(none)',
       projectContext: purpleContext || '(none)',
+      skills: skillsContext || undefined,
       fileContext,
     });
     return [
@@ -539,8 +775,10 @@ export class AgentOrchestrator {
       const result = await executeTool(call, root);
 
       if (result.success && (call.tool === 'write_file' || call.tool === 'edit_file' || call.tool === 'apply_patch') && result.path) {
-        projectContext.noteFileChanged(this.workspaceRoot && result.path.startsWith(this.workspaceRoot)
-          ? path.relative(this.workspaceRoot, result.path) : result.path);
+        const relPath = this.workspaceRoot && result.path.startsWith(this.workspaceRoot)
+          ? path.relative(this.workspaceRoot, result.path) : result.path;
+        projectContext.noteFileChanged(relPath);
+        this.touchedFiles.add(relPath);
         this.emit('agent:file-changed', {
           path: result.path,
           diff: result.diff || [],

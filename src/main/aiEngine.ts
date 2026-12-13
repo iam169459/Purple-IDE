@@ -50,6 +50,7 @@ export interface EngineContextInput {
   memoryContext?: string;
   projectContext?: string;
   fileContext?: string;
+  skills?: string;
   extra?: string;
 }
 
@@ -99,13 +100,14 @@ export class AiEngine {
    * (structure) → memory (history) → security (guard rails) → files (task
    * input), so models read identity before detail.
    */
-  buildContext({ role, memoryContext, projectContext, fileContext, extra }: EngineContextInput): string {
+  buildContext({ role, memoryContext, projectContext, fileContext, skills, extra }: EngineContextInput): string {
     const securityContext = securityManager.readForPrompt(1200);
     const blocks = [
       `## Role\nYou operate as the "${role}" agent inside Purple IDE.`,
       projectContext ? `## Project context\n${projectContext}` : null,
       memoryContext ? `## Workspace memory\n${memoryContext}` : null,
       securityContext ? `## Security guard rails\n${securityContext}` : null,
+      skills ? `## Skills\n${skills}` : null,
       fileContext ? `## Relevant files\n${fileContext}` : null,
       extra || null,
     ].filter(Boolean);

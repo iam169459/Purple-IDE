@@ -5827,6 +5827,12 @@ select:focus {
   color: var(--text-muted);
   margin-left: 2px;
 }
+.am-strip-usage {
+  font-size: 9px;
+  color: var(--text-muted);
+  margin-left: 4px;
+  white-space: nowrap;
+}
 .am-strip-stop {
   font-size: 9px;
   padding: 2px 6px;

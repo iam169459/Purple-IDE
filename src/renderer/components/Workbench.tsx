@@ -33,6 +33,7 @@ const DEFAULT_SETTINGS: WorkbenchSettings = {
   minimap: true,
   aiTemperature: 0.3,
   aiToolsEnabled: true,
+  agentBudgetTokens: 0,
 };
 
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
@@ -53,6 +54,7 @@ const loadSettings = (): WorkbenchSettings => {
     minimap: stored.minimap !== false,
     aiTemperature: clamp(Number(stored.aiTemperature) || 0, 0, 2),
     aiToolsEnabled: stored.aiToolsEnabled !== false,
+    agentBudgetTokens: Math.max(0, Math.floor(Number(stored.agentBudgetTokens) || 0)),
   };
 };
 
@@ -116,6 +118,10 @@ const WorkbenchShell: React.FC = () => {
   const updateSettings = useCallback((patch: Partial<WorkbenchSettings>) => {
     setSettings((previous) => ({ ...previous, ...patch }));
   }, []);
+
+  useEffect(() => {
+    window.electronAPI?.agentSetBudget?.(settings.agentBudgetTokens).catch?.(() => {});
+  }, [settings.agentBudgetTokens]);
 
   const openSettings = useCallback((category: SettingsCategory = 'appearance') => {
     setSettingsCategory(category);

@@ -232,6 +232,19 @@ interface ResumableInfo {
   savedAt: string;
 }
 
+interface EstimateInfo {
+  estTasks: number;
+  estCalls: number;
+  estTokens: number;
+  budgetTokens: number;
+  overBudget: boolean;
+}
+
+interface SkillInfo {
+  name: string;
+  description: string;
+}
+
 const AgentsView: React.FC<{
   rootFolder: string | null;
   onOpenAI: () => void;
@@ -241,6 +254,8 @@ const AgentsView: React.FC<{
   const [launchingPreset, setLaunchingPreset] = useState<string | null>(null);
   const [goal, setGoal] = useState('');
   const [resumeRun, setResumeRun] = useState<ResumableInfo | null>(null);
+  const [estimate, setEstimate] = useState<EstimateInfo | null>(null);
+  const [skills, setSkills] = useState<SkillInfo[]>([]);
 
   useEffect(() => {
     if (!rootFolder) {
@@ -251,6 +266,31 @@ const AgentsView: React.FC<{
       setResumeRun(res.success ? res.run : null);
     }).catch(() => {});
   }, [rootFolder]);
+
+  useEffect(() => {
+    window.electronAPI.skillsList().then((res) => {
+      if (res.success) setSkills(res.skills);
+    }).catch(() => {});
+  }, [rootFolder]);
+
+  useEffect(() => {
+    if (!rootFolder || !launchingPreset || goal.trim().length < 4) {
+      setEstimate(null);
+      return;
+    }
+    const timer = setTimeout(() => {
+      window.electronAPI.agentEstimate(goal.trim(), rootFolder).then((res) => {
+        if (res.success) setEstimate(res.estimate);
+      }).catch(() => {});
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [goal, launchingPreset, rootFolder]);
+
+  const handleReloadSkills = useCallback(() => {
+    window.electronAPI.skillsReload().then((res) => {
+      if (res.success) setSkills(res.skills);
+    }).catch(() => {});
+  }, []);
 
   const handleResume = useCallback(() => {
     if (!rootFolder || !resumeRun) return;
@@ -313,17 +353,25 @@ const AgentsView: React.FC<{
               ))}
             </div>
             {launchingPreset === preset.id ? (
-              <div className="wb-launch-row">
-                <input
-                  className="wb-launch-input"
-                  autoFocus
-                  placeholder={`Goal for the ${preset.name} team…`}
-                  value={goal}
-                  onChange={(e) => setGoal(e.target.value)}
-                  onKeyDown={(e) => { if (e.key === 'Enter') submitGoal(); if (e.key === 'Escape') setLaunchingPreset(null); }}
-                />
-                <button type="button" className="wb-primary-btn" onClick={submitGoal}>Launch</button>
-              </div>
+              <>
+                <div className="wb-launch-row">
+                  <input
+                    className="wb-launch-input"
+                    autoFocus
+                    placeholder={`Goal for the ${preset.name} team…`}
+                    value={goal}
+                    onChange={(e) => setGoal(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') submitGoal(); if (e.key === 'Escape') setLaunchingPreset(null); }}
+                  />
+                  <button type="button" className="wb-primary-btn" onClick={submitGoal}>Launch</button>
+                </div>
+                {estimate && (
+                  <div className="wb-estimate-line">
+                    Est. ~{Math.round(estimate.estTokens / 1000)}k tokens · ~{estimate.estCalls} model calls · {estimate.estTasks} tasks
+                    {estimate.overBudget ? ' — over budget (Settings → AI)' : ''}
+                  </div>
+                )}
+              </>
             ) : (
               <button
                 type="button"
@@ -336,6 +384,26 @@ const AgentsView: React.FC<{
             )}
           </section>
         ))}
+        <div className="wb-skills-block">
+          <div className="wb-sidebar-viewheader">
+            <span className="wb-sidebar-viewtitle">Skills</span>
+            <button type="button" className="wb-skills-reload" onClick={handleReloadSkills} title="Reload skills">↻</button>
+          </div>
+          {skills.length === 0 ? (
+            <p className="wb-agents-intro">
+              No skills yet. Drop <code>.md</code> files into <code>.purple/skills/</code> (this project) or the app's <code>skills/</code> folder (global); matching skills are injected into agent prompts.
+            </p>
+          ) : (
+            <div className="wb-skills-list">
+              {skills.map((skill) => (
+                <div key={skill.name} className="wb-skill-row" title={skill.description}>
+                  <span className="wb-skill-name">{skill.name}</span>
+                  <span className="wb-skill-desc">{skill.description}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
         <button type="button" className="wb-secondary-btn wb-agents-open" onClick={onOpenAI}>
           <Codi name="sparkle" size={14} />
           Open AI Chat

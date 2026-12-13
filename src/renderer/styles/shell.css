@@ -3361,6 +3361,66 @@
   border-color: var(--wb-accent);
 }
 
+.wb-estimate-line {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--wb-text-muted);
+}
+
+.wb-skills-block {
+  margin: 12px 0 4px;
+}
+
+.wb-skills-block .wb-sidebar-viewheader {
+  padding-right: 4px;
+}
+
+.wb-skills-reload {
+  border: none;
+  background: transparent;
+  color: var(--wb-text-muted);
+  font-size: 13px;
+  cursor: pointer;
+  padding: 0 4px;
+  border-radius: 4px;
+}
+
+.wb-skills-reload:hover {
+  color: var(--wb-text);
+  background: var(--wb-accent-soft);
+}
+
+.wb-skills-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0;
+}
+
+.wb-skill-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 1px solid var(--wb-border);
+  border-radius: var(--radius-control);
+  background: var(--wb-card-bg);
+}
+
+.wb-skill-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--wb-text);
+}
+
+.wb-skill-desc {
+  font-size: 10px;
+  color: var(--wb-text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .wb-severity-row {
   display: flex;
   gap: 8px;

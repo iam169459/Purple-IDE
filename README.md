@@ -14,7 +14,7 @@ A modern, lightweight IDE and multi-agent coding tool in one desktop app — bui
 | **Workbench** | File explorer, global search, source control (Git), quick open (`Ctrl/Cmd+P`), command palette (`Ctrl/Cmd+Shift+P`), dockable bottom panel (Problems / Output / Terminal / Changes) |
 | **Terminal** | Real PTY terminal (xterm + node-pty), multiple terminals, code runner for C/C++/Python/JS/TS/Go/Rust/Ruby/Shell/Java |
 | **AI chat** | Streaming chat with tool use, diff-based edits, approval gates, vibe mode, inline chat |
-| **Agent teams** | Orchestrated sub-agent swarms with 11 roles: planner, architect, frontend, backend, database, debugger, tester, reviewer, security, devops, docs — plus 7 ready-made team presets, native model tool-calling, and crash-resumable runs |
+| **Agent teams** | Orchestrated sub-agent swarms with 11 roles: planner, architect, frontend, backend, database, debugger, tester, reviewer, security, devops, docs — plus 7 ready-made team presets, native model tool-calling, crash-resumable runs, a self-review loop, and token budgeting |
 | **Model router** | One interface across 13 providers: Gemini, Groq, OpenRouter, Ollama, OpenAI, Anthropic (Claude), Mistral, DeepSeek, Together, xAI, LM Studio, llama.cpp, vLLM — with automatic failover down the chain and native tool-calling for OpenAI- and Anthropic-protocol providers |
 | **purple.md context** | A hidden `.purple/purple.md` file is created in every opened project: full structure, detected stack, key files, and a rolling activity log. Every sub-agent reads it before planning or editing, and the IDE refreshes it automatically after every task and file change |
 | **Security manager** | Workspace secret scanning (cloud keys, tokens, private keys, hardcoded passwords — with placeholder filtering), dangerous-command blocking for AI-run shell commands, secret redaction of model output, `.env`/key-file protection, and a security audit log |
@@ -116,6 +116,20 @@ Every agent run checkpoints itself into `.purple/run.json` (debounced, ~1.5 s af
 - Runs whose tasks are all finished (done or failed) are cleared automatically — the checkpoint only ever describes something actually resumable.
 - Invalid or missing roles in a restored checkpoint are coerced to `backend` so a run can always continue.
 
+#### Self-review loop
+
+When a run finishes, the orchestrator automatically re-reviews every file the run touched with the **reviewer** role (read-only, one-shot):
+
+- The reviewer returns structured findings (`file`, `line`, `severity`, `issue`) or a clean verdict; the review event streams into the chat as reviewer thoughts.
+- Actionable findings become **fix tasks** — routed to the right role by file extension (`.tsx`/`.css` → frontend, `.sql` → database, `.py`/`.go`/`.rs` → backend, `.yml` → devops, `.md` → docs, test files → tester) — and the scheduler runs again.
+- The loop runs at most **2 review passes**; a clean review (or a failed fix) ends it. Fix tasks are checkpointed like any other task, so interrupted review loops resume too.
+
+#### Token budget & estimates
+
+- **Pre-launch estimate** — typing a goal in the Agents view shows an estimated cost (~tokens, model calls, task count) before you launch; a warning appears when the estimate exceeds your budget.
+- **Live burn-down** — the agent strip in the AI chat shows tokens spent so far in the run (in + out, and against the budget when one is set), updated with every task event.
+- **Budget guard** — set a per-run token limit in Settings → AI (**Run token budget**); when the run exceeds it, the orchestrator stops cleanly with an explanation instead of burning the rest of your quota. 0 = unlimited.
+
 ### Security manager
 
 `src/main/securityManager.ts` guards both the IDE and the agents:
@@ -144,16 +158,16 @@ Every project you open gets a hidden `.purple/` directory at its root (treated l
 
 Every sub-agent — the planner and each task-running role — has this file injected into its prompt before doing anything, so agents always know the project they are standing in. The file is rebuilt automatically (debounced) whenever you open a folder, save a file, or an agent finishes a task, and the activity log carries across rebuilds. Commit it, git-ignore it, or edit it freely — it will be recreated as needed.
 
-### Skills (module ready)
+### Skills
 
-`src/renderer/skills/skillLoader.ts` ships a loader that turns a folder of markdown files into agent skills — each file's first heading becomes the skill name and the body its instructions:
+Teach your agents project-specific rules with markdown files. Drop `.md` files into `<project>/.purple/skills/` (per project, shareable via git) or the app's `skills/` folder under user data (global) — each file's first heading becomes the skill name and the body its instructions:
 
 ```markdown
 # Review Go code for error handling
 Always check that errors are wrapped with %w and never discarded...
 ```
 
-The loader is exposed as `globalSkillLoader` and ready to be wired into a prompt or UI surface of your choice (it is not yet surfaced in the built-in settings).
+Skills are matched to tasks by keyword overlap between the task text (goal, description, expected files) and each skill's content; the best-matching skills (up to 2) are injected into the agent's prompt as a **Skills** block. The Agents view lists all loaded skills with a reload button.
 
 ### MCP server (optional sidecar)
 

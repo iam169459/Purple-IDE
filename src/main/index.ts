@@ -14,6 +14,7 @@ import { modelRouter } from './agents/modelRouter.js';
 import { memoryManager } from './agents/memoryManager.js';
 import { projectContext } from './projectContext.js';
 import { securityManager } from './securityManager.js';
+import { skillsManager } from './skillsManager.js';
 import { aiEngine } from './aiEngine.js';
 import { isRequiredUpdate, type VersionManifest } from './updatePolicy.js';
 import electronUpdater from 'electron-updater';
@@ -868,6 +869,7 @@ ipcMain.handle('select-directory', async () => {
   memoryManager.setWorkspace(selected);
   projectContext.setWorkspace(selected);
   securityManager.setWorkspace(selected);
+  skillsManager.setWorkspace(selected);
   void securityManager.scanWorkspace();
   if (isNewRoot) startWatcher(selected);
   return { success: true, path: selected };
@@ -1652,6 +1654,22 @@ ipcMain.handle('agent:stop', async () => {
 
 ipcMain.handle('agent:get-tasks', () => ({ success: true, tasks: agentOrchestrator.getTasks() }));
 
+ipcMain.handle('agent:estimate', (_e, goal: string, root: string) => {
+  return { success: true, estimate: agentOrchestrator.estimateRun(String(goal || ''), root || workspaceRoot || '') };
+});
+
+ipcMain.handle('agent:set-budget', (_e, maxTokens: number) => {
+  agentOrchestrator.setBudget(Number(maxTokens) || 0);
+  return { success: true, budget: agentOrchestrator.getBudget() };
+});
+
+ipcMain.handle('skills:list', () => ({ success: true, skills: skillsManager.list() }));
+
+ipcMain.handle('skills:reload', () => {
+  skillsManager.reload();
+  return { success: true, skills: skillsManager.list() };
+});
+
 ipcMain.handle('agent:resume-check', (_e, root: string) => {
   return { success: true, run: agentOrchestrator.getResumableRun(root || workspaceRoot || '') };
 });
@@ -1712,6 +1730,7 @@ ipcMain.handle('agent:approval', (_e, requestId: string, approved: boolean) => {
 // ---------------------------------------------------------------------------
 
 app.whenReady().then(() => {
+  skillsManager.setGlobalDir(path.join(app.getPath('userData'), 'skills'));
   configureAutoUpdater();
   buildMenu();
   createWindow();

@@ -14,6 +14,7 @@ export interface WorkbenchSettings {
   minimap: boolean;
   aiTemperature: number;
   aiToolsEnabled: boolean;
+  agentBudgetTokens: number;
 }
 
 interface AppInfo {
@@ -359,6 +360,24 @@ const SettingsView: React.FC<Props> = ({
                 </div>
                 <div className="settings-row-control">
                   <Toggle on={settings.aiToolsEnabled} label="Agent tools" onClick={() => onChange({ aiToolsEnabled: !settings.aiToolsEnabled })} />
+                </div>
+              </div>
+              <div className="settings-row">
+                <div className="settings-row-info">
+                  <div className="settings-row-title">Run token budget</div>
+                  <div className="settings-row-desc">
+                    Max tokens per agent run (in + out); the run stops when exceeded. 0 = unlimited
+                  </div>
+                </div>
+                <div className="settings-row-control">
+                  <input
+                    className="settings-input"
+                    type="number"
+                    min={0}
+                    step={10000}
+                    value={settings.agentBudgetTokens}
+                    onChange={(e) => onChange({ agentBudgetTokens: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+                  />
                 </div>
               </div>
             </div>

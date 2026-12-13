@@ -187,6 +187,11 @@ export interface ElectronAPI {
   getSecurityPolicy: () => Promise<{ success: true; policy: { allowEnvRead: boolean } } | ErrorResult>;
   agentResumeCheck: (root: string) => Promise<{ success: true; run: { goal: string; total: number; done: number; failed: number; savedAt: string } | null }>;
   agentResume: (root: string) => Promise<SuccessResult | ErrorResult>;
+  agentEstimate: (goal: string, root: string) => Promise<{ success: true; estimate: { estTasks: number; estCalls: number; estTokens: number; budgetTokens: number; overBudget: boolean } } | ErrorResult>;
+  agentSetBudget: (maxTokens: number) => Promise<{ success: true; budget: number } | ErrorResult>;
+  skillsList: () => Promise<{ success: true; skills: { name: string; description: string; location: string }[] } | ErrorResult>;
+  skillsReload: () => Promise<{ success: true; skills: { name: string; description: string; location: string }[] } | ErrorResult>;
+  onAgentReviewPass: (callback: (data: { pass: number; findings: { file: string; line?: number; issue: string }[]; usage?: { calls: number; tokensIn: number; tokensOut: number; budget: number } }) => void) => () => void;
   onSecurityFindings: (callback: (data: { file: string; findings: SecurityFinding[] }) => void) => () => void;
   createFile: (parentDir: string, name: string) => Promise<SuccessResult | ErrorResult>;
   createDirectory: (parentDir: string, name: string) => Promise<SuccessResult | ErrorResult>;
@@ -397,6 +402,15 @@ interface AgentTaskEvent {
   tasks?: AgentTask[];
   phase?: 'planning' | 'planned';
   autoTriggered?: boolean;
+  resumed?: boolean;
+  usage?: RunUsagePayload;
+}
+
+interface RunUsagePayload {
+  calls: number;
+  tokensIn: number;
+  tokensOut: number;
+  budget: number;
 }
 
 interface AgentThoughtEvent {
